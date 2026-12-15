@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ROB RUN Crew Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#121018;--card:#1c1828;--line:#2a2635;--text:#f2eff7;--muted:#a39fb0;--epic:#b794f6;--epicbg:#2a1f45;--epicln:#3a2d5c;--leg:#f5b942;--legbg:#3a2c10;--legln:#5a4518;--ok:#5bd68a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;font-size:14px}
+h1,h2,h3{font-family:'Space Grotesk',sans-serif;margin:0}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:10px 16px;background:#2d2840;color:var(--text)}
+button:hover{background:#3a3452}
+button.primary{background:var(--epic);color:#1a1030;font-weight:600}
+button.primary:hover{background:#c9abfa}
+button:disabled{opacity:.5;cursor:default}
+input{font:inherit;background:#0d0b12;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%}
+label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}
+.wrap{max-width:1500px;margin:0 auto;padding:24px}
+.center{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:28px;width:100%;max-width:400px}
+.muted{color:var(--muted)}
+.err{color:#ff8f8f;min-height:20px;margin-top:10px}
+header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;margin-bottom:20px}
+.tabs{display:flex;gap:6px;background:#0d0b12;padding:4px;border-radius:12px}
+.tabs button{background:transparent;padding:8px 14px}
+.tabs button.on{background:#2d2840}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.sec{margin-top:26px}
+.sechead{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:12px}
+.pill{font-size:13px;font-weight:600;padding:5px 10px;border-radius:999px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}
+.set{background:var(--card);border:1px solid var(--epicln);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.set.L{background:#1f1a14;border-color:var(--legln)}
+.set.done{box-shadow:0 0 0 2px var(--ok) inset}
+.sethead{display:flex;justify-content:space-between;align-items:baseline}
+.sethead h3{font-size:18px;color:var(--epic)}
+.set.L .sethead h3{color:var(--leg)}
+.prog{font-size:12px;color:var(--muted)}
+.set.done .prog{color:var(--ok);font-weight:600}
+.item{display:flex;align-items:center;gap:10px}
+.ico{width:40px;height:40px;flex:none;border-radius:8px;border:1px solid var(--epicln);background:#1c1c1e url(icons.png) no-repeat;background-size:320px 320px}
+.L .ico,.ico.L{border-color:var(--legln)}
+.item .name{flex:1;line-height:1.25}
+.item.have .name{color:var(--ok)}
+.item .need{font-size:12px;color:var(--muted)}
+.step{display:flex;align-items:center;gap:4px}
+.step button{width:30px;height:30px;padding:0;border-radius:8px}
+.step span{min-width:22px;text-align:center;font-weight:600}
+.who{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
+.chip{font-size:11px;padding:2px 7px;border-radius:999px;background:#2d2840;color:var(--text)}
+.chip.me{background:var(--epicbg);color:#d6bcfa}
+.members{display:flex;flex-wrap:wrap;gap:10px}
+.member{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.drop{border:2px dashed #3a3452;border-radius:14px;padding:16px;text-align:center;color:var(--muted)}
+.drop.over{border-color:var(--epic);color:var(--text)}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:20px;z-index:10}
+.modal .box{max-width:560px;max-height:90vh;overflow:auto}
+.found{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.found input[type=checkbox]{width:20px;height:20px;flex:none}
+.hidden{display:none!important}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#2d2840;padding:10px 16px;border-radius:10px;z-index:20}
+</style>
+</head>
+<body>
+
+<div id="login" class="center hidden">
+  <div class="box">
+    <h1 style="font-size:28px">ROB RUN Crew</h1>
+    <p class="muted" style="margin:6px 0 0">Collection tracker for purple and legendary items.</p>
+    <label for="code">Crew code</label>
+    <input id="code" autocomplete="off">
+    <label for="name">Your name</label>
+    <input id="name" maxlength="24" list="names" autocomplete="off">
+    <datalist id="names"></datalist>
+    <div class="err" id="loginErr"></div>
+    <button class="primary" id="enter" style="width:100%;margin-top:6px">Enter</button>
+    <p class="muted" id="mockNote" style="font-size:12px;margin-bottom:0"></p>
+  </div>
+</div>
+
+<div id="app" class="wrap hidden">
+  <header>
+    <div>
+      <h1 style="font-size:30px">ROB RUN Crew</h1>
+      <div class="muted" id="who"></div>
+    </div>
+    <div class="bar">
+      <div class="tabs"><button id="tMine" class="on">My list</button><button id="tCrew">Crew</button></div>
+      <button class="primary" id="scanBtn">Scan screenshot</button>
+      <button id="logout">Switch user</button>
+    </div>
+  </header>
+  <input type="file" id="file" accept="image/*" multiple class="hidden">
+  <div class="drop" id="drop">Drop or paste (Ctrl+V) a screenshot of your bag or storage here. Use a full-size screenshot (Steam F12) for best results.</div>
+  <div id="mine"></div>
+  <div id="crew" class="hidden"></div>
+</div>
+
+<div id="modal" class="modal hidden"><div class="box" id="modalBox"></div></div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="config.js"></script>
+<script src="scan.js"></script>
+<script>
+"use strict";
+// ---------- Data ----------
+var ORDER = "eclipse oldpocket dashcam wheel carperf keychain hubrid ztx dsmax penaraiw refier maffi zipit vial gluco stdgun profclean profgrease ballistic rcarab redolive cyber pmulti ct3 huba mystic deity digsoul lacrocas krystal compressor pdashcam emblem pdlaptop tuver beathead drone pride polex penarai_n amina playgirl ampule loupes refined synth binoc tcarab stove skydragon nightfall cmulti ctta joker eason pitbull mask opaline duchee".split(" ");
+var NAMES = {eclipse:"Eclipse Bottle",oldpocket:"Old Pocket Bottle",dashcam:"Dashcam",wheel:"Steering Wheel",carperf:"Car Perfume",keychain:"Racer Keychain",hubrid:"HUBRID Laptop",ztx:"ZTX Console",dsmax:"DS MAX Headphones",penaraiw:"PENARAI Watch",refier:"REFIER Necklace",maffi:"MAFFI Ring",zipit:"Zipit Condoms",vial:"Vial With Liquid",gluco:"Glucometer",stdgun:"Standard Gunpowder Kit",profclean:"Professional Gun Cleaning Kit",profgrease:"Professional Gun Grease",ballistic:"Ballistic Chronograph",rcarab:"Reinforced Carabiner",redolive:"RedOlive Lighter",cyber:"Cyber Collectible Knife",pmulti:"Premium Multitool",ct3:"CollectiToy #3 Figure",huba:"Old Huba Cigars",mystic:"Mystic Card Chronicles Deck",deity:"Deity Statue",digsoul:"DIGITAL SOUL Comic Book",lacrocas:"LACROCAS Perfume",krystal:"Krystal Authority Bottle",compressor:"Premium Car Compressor",pdashcam:"Premium Dashcam",emblem:"Royal Motors Emblem",pdlaptop:"PD STATION Laptop",tuver:"Tuver Phone",beathead:"Beat Head Headphones",drone:"Drone Controller",pride:"PRIDE Ring",polex:"POLEX Watch",penarai_n:"PENARAI Necklace",amina:"AMINA Earrings",playgirl:"Playgirl Condoms",ampule:"Cosmetic Ampule",loupes:"Dental Loupes",refined:"Refined Gunpowder Kit",synth:"Synthetic Gun Grease",binoc:"Modern Tactical Binoculars",tcarab:"Tactical Carabiner",stove:"High-precision Stove",skydragon:"SkyDragon Lighter",nightfall:"Nightfall Collectible Knife",cmulti:"Collectible Multitool",ctta:"CollectiToy x TA",joker:"Joker's Choice Deck",eason:"Eason McKinley Card",pitbull:"Pit Bull Bobblehead",mask:"MASK Comic Book",opaline:"OPALINE Magazine",duchee:"DUCHEE Perfume"};
+// [crate value, loose value, [[item, qty], ...]]
+var SETS = {
+  E: [[13326,[["ct3",1],["huba",1],["mystic",1]]],[15528,[["eclipse",1],["penaraiw",1],["refier",1]]],[13228,[["cyber",1],["stdgun",1],["rcarab",1]]],[15316,[["wheel",1],["dashcam",1],["hubrid",1]]],[11406,[["deity",1],["vial",1],["gluco",1]]],[17974,[["ztx",1],["dsmax",1],["maffi",1]]],[11282,[["digsoul",1],["lacrocas",1],["zipit",1]]],[9060,[["deity",1],["carperf",1],["keychain",1]]],[27632,[["oldpocket",4],["pmulti",1],["redolive",2]]],[10104,[["profclean",1],["profgrease",1],["ballistic",1]]]],
+  L: [[68830,[["nightfall",1],["skydragon",1],["duchee",1]]],[84592,[["pdlaptop",1],["pitbull",1],["pride",1]]],[75460,[["stove",1],["joker",1],["refined",1]]],[77660,[["compressor",1],["tuver",1],["binoc",1]]],[79762,[["krystal",1],["polex",1],["playgirl",1]]],[82806,[["beathead",1],["tcarab",1],["drone",1]]],[77390,[["mask",1],["penarai_n",1],["emblem",1]]],[91282,[["opaline",1],["amina",1],["ampule",1]]],[87464,[["loupes",1],["synth",1],["cmulti",1]]],[77732,[["ctta",1],["pdashcam",1],["eason",1]]]]
+};
+var CRATE = {E:150000, L:500000};
+function pos(k){var i=ORDER.indexOf(k);return (-(i%8)*40)+"px "+(-Math.floor(i/8)*40)+"px";}
+function rar(k){return ORDER.indexOf(k)<29?"E":"L";}
+function money(n){return "$"+n.toLocaleString("en-US");}
+function el(tag,attrs,kids){var e=document.createElement(tag);for(var a in attrs||{}){if(a==="text")e.textContent=attrs[a];else if(a==="style")e.style.cssText=attrs[a];else if(a.slice(0,2)==="on")e.addEventListener(a.slice(2),attrs[a]);else e.setAttribute(a,attrs[a]);}(kids||[]).forEach(function(k){if(k)e.appendChild(typeof k==="string"?document.createTextNode(k):k);});return e;}
+function ico(k){return el("div",{"class":"ico "+rar(k),style:"background-position:"+pos(k),role:"img","aria-label":NAMES[k]});}
+function toast(msg){var t=document.getElementById("toast");t.textContent=msg;t.classList.remove("hidden");clearTimeout(toast.t);toast.t=setTimeout(function(){t.classList.add("hidden");},3000);}
+
+// ---------- Storage (Supabase, or this browser only in test mode) ----------
+var CFG = window.ROBRUN_CONFIG || {};
+var MOCK = !CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY;
+function rpc(fn, body){
+  if (MOCK) {
+    var db = JSON.parse(localStorage.getItem("robrun_mock") || "{}");
+    if (fn === "get_lists") return Promise.resolve(Object.keys(db).sort().map(function(n){return {name:n,items:db[n].items,updated_at:db[n].t};}));
+    if (fn === "save_list") { db[body.p_name.trim()] = {items:body.p_items,t:new Date().toISOString()}; localStorage.setItem("robrun_mock", JSON.stringify(db)); return Promise.resolve(null); }
+  }
+  return fetch(CFG.SUPABASE_URL.replace(/\/$/,"") + "/rest/v1/rpc/" + fn, {
+    method:"POST",
+    headers:Object.assign({"Content-Type":"application/json",apikey:CFG.SUPABASE_ANON_KEY}, /^eyJ/.test(CFG.SUPABASE_ANON_KEY) ? {Authorization:"Bearer "+CFG.SUPABASE_ANON_KEY} : {}), // new sb_publishable_ keys go in the apikey header only
+    body:JSON.stringify(body)
+  }).then(function(r){
+    if (!r.ok) return r.json().catch(function(){return {};}).then(function(j){throw new Error((j && j.message) || ("HTTP "+r.status));});
+    return r.status === 204 ? null : r.json();
+  });
+}
+
+// ---------- State ----------
+var S = {code:localStorage.getItem("robrun_code")||"", name:localStorage.getItem("robrun_name")||"", lists:[], mine:{}, tab:"mine", saveTimer:null};
+
+function load(){
+  return rpc("get_lists",{p_code:S.code}).then(function(rows){
+    S.lists = rows || [];
+    var me = S.lists.filter(function(r){return r.name===S.name;})[0];
+    if (me && !S.saveTimer) S.mine = Object.assign({}, me.items || {});
+    render();
+  });
+}
+function save(){
+  clearTimeout(S.saveTimer);
+  S.saveTimer = setTimeout(function(){
+    var items = {}; for (var k in S.mine) if (S.mine[k] > 0) items[k] = S.mine[k];
+    rpc("save_list",{p_code:S.code,p_name:S.name,p_items:items}).then(function(){S.saveTimer=null;return load();}).catch(function(e){S.saveTimer=null;toast("Could not save: "+e.message);});
+  }, 600);
+}
+function setCount(k,n){S.mine[k]=Math.max(0,Math.min(99,n));render();save();}
+
+// ---------- Views ----------
+function render(){ renderMine(); renderCrew(); }
+function setCard(r, i, set, mode){
+  var items = set[1], have = 0;
+  items.forEach(function(p){ if ((mode.count(p[0])) >= p[1]) have++; });
+  var done = have === items.length;
+  var card = el("div",{"class":"set "+r+(done?" done":"")},[
+    el("div",{"class":"sethead"},[el("h3",{text:"#"+(i+1)}), el("div",{"class":"prog",text: done ? (mode.doneText||"Complete!") : have+"/"+items.length+" items"})])
+  ]);
+  items.forEach(function(p){ card.appendChild(mode.row(p[0],p[1])); });
+  card.appendChild(el("div",{"class":"prog",text:"Sold separately "+money(set[0])+" · crate "+money(CRATE[r])}));
+  return {card:card,done:done};
+}
+function renderMine(){
+  var root = document.getElementById("mine"); root.textContent = "";
+  var total = 0;
+  ["E","L"].forEach(function(r){
+    var grid = el("div",{"class":"grid"}), doneN = 0;
+    SETS[r].forEach(function(set,i){
+      var c = setCard(r,i,set,{
+        count:function(k){return S.mine[k]||0;},
+        row:function(k,q){
+          var n = S.mine[k]||0;
+          return el("div",{"class":"item"+(n>=q?" have":"")},[ico(k),
+            el("div",{"class":"name"},[NAMES[k], q>1?el("div",{"class":"need",text:"need "+q}):null]),
+            el("div",{"class":"step"},[el("button",{text:"−","aria-label":"Remove one "+NAMES[k],onclick:function(){setCount(k,n-1);}}),el("span",{text:String(n)}),el("button",{text:"+","aria-label":"Add one "+NAMES[k],onclick:function(){setCount(k,n+1);}})])
+          ]);
+        }
+      });
+      if (c.done) doneN++;
+      grid.appendChild(c.card);
+    });
+    total += doneN;
+    root.appendChild(el("div",{"class":"sec"},[
+      el("div",{"class":"sechead"},[el("h2",{text:r==="E"?"Purple · Special":"Legendary · Unique",style:"color:var(--"+(r==="E"?"epic":"leg")+")"}),
+        el("span",{"class":"pill",style:"background:var(--"+(r==="E"?"epicbg":"legbg")+")",text:doneN+"/10 sets complete"})]), grid]));
+  });
+  if ((S.mine.deity||0) === 1) root.appendChild(el("p",{"class":"muted",text:"Tip: Deity Statue is used in purple #5 and #8. You need 2 to finish both."}));
+}
+function renderCrew(){
+  var root = document.getElementById("crew"); root.textContent = "";
+  var lists = S.lists;
+  var members = el("div",{"class":"members"});
+  lists.forEach(function(l){
+    var n=0; ["E","L"].forEach(function(r){SETS[r].forEach(function(set){ if(set[1].every(function(p){return (l.items[p[0]]||0)>=p[1];})) n++; });});
+    members.appendChild(el("div",{"class":"member"},[el("strong",{text:l.name+(l.name===S.name?" (you)":"")}),el("div",{"class":"muted",text:n+" complete sets · "+Object.keys(l.items||{}).length+" items"})]));
+  });
+  root.appendChild(el("div",{"class":"sec"},[el("h2",{text:"Crew ("+lists.length+")"}),el("div",{style:"height:10px"}),members]));
+  ["E","L"].forEach(function(r){
+    var grid = el("div",{"class":"grid"});
+    SETS[r].forEach(function(set,i){
+      grid.appendChild(setCard(r,i,set,{
+        doneText:"Crew can complete!",
+        count:function(k){return lists.reduce(function(a,l){return a+((l.items||{})[k]||0);},0);},
+        row:function(k,q){
+          var owners = lists.filter(function(l){return (l.items||{})[k]>0;});
+          var tot = owners.reduce(function(a,l){return a+l.items[k];},0);
+          return el("div",{"class":"item"+(tot>=q?" have":"")},[ico(k),el("div",{"class":"name"},[NAMES[k]+(q>1?" ("+tot+"/"+q+")":""),
+            el("div",{"class":"who"}, owners.length ? owners.map(function(l){return el("span",{"class":"chip"+(l.name===S.name?" me":""),text:l.name+(l.items[k]>1?" ×"+l.items[k]:"")});}) : [el("span",{"class":"need",text:"nobody has it"})])])]);
+        }
+      }).card);
+    });
+    root.appendChild(el("div",{"class":"sec"},[el("div",{"class":"sechead"},[el("h2",{text:r==="E"?"Purple · Special":"Legendary · Unique",style:"color:var(--"+(r==="E"?"epic":"leg")+")"})]),grid]));
+  });
+}
+function tab(t){S.tab=t;document.getElementById("mine").classList.toggle("hidden",t!=="mine");document.getElementById("crew").classList.toggle("hidden",t!=="crew");document.getElementById("tMine").classList.toggle("on",t==="mine");document.getElementById("tCrew").classList.toggle("on",t==="crew");}
+
+// ---------- Scanning ----------
+var scanner = null, cvLoading = null;
+function loadCV(){
+  if (cvLoading) return cvLoading;
+  cvLoading = new Promise(function(res, rej){
+    var urls = ["https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js","https://docs.opencv.org/4.10.0/opencv.js"];
+    (function tryUrl(i){
+      if (i >= urls.length) return rej(new Error("Could not load the image engine. Check your internet connection."));
+      var s = document.createElement("script"); s.src = urls[i]; s.async = true;
+      s.onerror = function(){ tryUrl(i+1); };
+      s.onload = function(){
+        var n = 0, t = setInterval(function(){
+          if (window.cv && window.cv.Mat) { clearInterval(t); res({cv: window.cv}); } // wrapped: cv is a thenable and would loop forever if resolved directly
+          else if (++n > 600) { clearInterval(t); rej(new Error("Image engine did not start.")); }
+        }, 50);
+      };
+      document.head.appendChild(s);
+    })(0);
+  });
+  return cvLoading;
+}
+function imgToMat(cv, img){
+  var c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  c.getContext("2d").drawImage(img,0,0);
+  return cv.imread(c);
+}
+function getScanner(cv){
+  if (scanner) return Promise.resolve(scanner);
+  return new Promise(function(res,rej){
+    var im = new Image(); im.onload=function(){ var m=imgToMat(cv,im); scanner=new RobRunScanner(cv,m); m.delete(); res(scanner); }; im.onerror=function(){rej(new Error("icons.png missing"));}; im.src="icons.png";
+  });
+}
+function scanFiles(files){
+  files = Array.prototype.filter.call(files, function(f){return /^image\//.test(f.type);});
+  if (!files.length) return;
+  modal([el("h2",{text:"Scanning…"}),el("p",{"class":"muted",id:"scanMsg",text:"Loading the image engine (first time only, about 10 MB)."})]);
+  var found = {};
+  loadCV().then(function(w){ var cv = w.cv; return getScanner(cv).then(function(sc){
+    return files.reduce(function(p,f,idx){ return p.then(function(){
+      document.getElementById("scanMsg").textContent = "Looking at screenshot "+(idx+1)+" of "+files.length+"…";
+      return new Promise(function(res){ setTimeout(res, 30); }).then(function(){
+        return new Promise(function(res,rej){
+          var url = URL.createObjectURL(f), im = new Image();
+          im.onload = function(){ try{ var m = imgToMat(cv, im); var r = sc.scan(m); m.delete(); r.forEach(function(x){ found[x.key]=(found[x.key]||0)+1; }); res(); } catch(e){ rej(e); } finally { URL.revokeObjectURL(url); } };
+          im.onerror = function(){ URL.revokeObjectURL(url); rej(new Error("Could not read that image.")); };
+          im.src = url;
+        });
+      });
+    }); }, Promise.resolve());
+  }); }).then(function(){ showFound(found); }).catch(function(e){ modal([el("h2",{text:"Scan failed"}),el("p",{text:e.message}),el("button",{text:"Close",onclick:closeModal})]); });
+}
+function showFound(found){
+  var keys = Object.keys(found).sort(function(a,b){return ORDER.indexOf(a)-ORDER.indexOf(b);});
+  if (!keys.length) return modal([el("h2",{text:"No collection items found"}),el("p",{"class":"muted",text:"Make sure the bag or storage grid is fully visible and the screenshot is full size. You can always tick items by hand."}),el("button",{text:"Close",onclick:closeModal})]);
+  var rows = keys.map(function(k){
+    var cb = el("input",{type:"checkbox"}); cb.checked = true;
+    var num = el("input",{type:"number",min:"1",max:"99",value:String(found[k]),style:"width:64px","aria-label":"How many "+NAMES[k]});
+    return {k:k,cb:cb,num:num,row:el("div",{"class":"found"},[cb,ico(k),el("div",{style:"flex:1"},[NAMES[k],el("div",{"class":"need",text:"you have "+(S.mine[k]||0)+" now"})]),num])};
+  });
+  modal([el("h2",{text:"Found "+keys.length+" item"+(keys.length>1?"s":"")}),
+    el("p",{"class":"muted",text:"Untick anything that is wrong and set how many you have (stacks show a number in the corner). Ticked items are set to at least this number."})]
+    .concat(rows.map(function(r){return r.row;}))
+    .concat([el("div",{"class":"bar",style:"margin-top:16px"},[
+      el("button",{"class":"primary",text:"Add to my list",onclick:function(){ rows.forEach(function(r){ if(r.cb.checked){ var n=parseInt(r.num.value,10)||1; S.mine[r.k]=Math.max(S.mine[r.k]||0,n);} }); closeModal(); render(); save(); toast("List updated"); }}),
+      el("button",{text:"Cancel",onclick:closeModal})])]));
+}
+function modal(kids){ var b=document.getElementById("modalBox"); b.textContent=""; kids.forEach(function(k){b.appendChild(k);}); document.getElementById("modal").classList.remove("hidden"); }
+function closeModal(){ document.getElementById("modal").classList.add("hidden"); }
+
+// ---------- Login and wiring ----------
+function showLogin(msg){
+  document.getElementById("app").classList.add("hidden");
+  document.getElementById("login").classList.remove("hidden");
+  document.getElementById("code").value = S.code; document.getElementById("name").value = S.name;
+  document.getElementById("loginErr").textContent = msg || "";
+  document.getElementById("mockNote").textContent = MOCK ? "Test mode: lists are only saved in this browser until the site is connected to the database." : "";
+}
+function enter(){
+  var code = document.getElementById("code").value.trim(), name = document.getElementById("name").value.trim();
+  if (!code || !name) { document.getElementById("loginErr").textContent = "Fill in both the crew code and your name."; return; }
+  S.code = code; S.name = name; S.mine = {}; S.saveTimer = null;
+  document.getElementById("enter").disabled = true;
+  rpc("get_lists",{p_code:code}).then(function(rows){
+    localStorage.setItem("robrun_code",code); localStorage.setItem("robrun_name",name);
+    S.lists = rows || [];
+    var me = S.lists.filter(function(r){return r.name===name;})[0];
+    S.mine = me ? Object.assign({}, me.items) : {};
+    if (!me) rpc("save_list",{p_code:code,p_name:name,p_items:{}}).then(load);
+    document.getElementById("login").classList.add("hidden");
+    document.getElementById("app").classList.remove("hidden");
+    document.getElementById("who").textContent = "Signed in as " + name + (MOCK ? " · test mode" : "");
+    render();
+  }).catch(function(e){
+    showLogin(/wrong code/.test(e.message) ? "Wrong crew code." : "Could not connect: " + e.message);
+  }).then(function(){ document.getElementById("enter").disabled = false; });
+}
+document.getElementById("enter").onclick = enter;
+document.getElementById("name").addEventListener("keydown",function(e){ if(e.key==="Enter") enter(); });
+document.getElementById("code").addEventListener("keydown",function(e){ if(e.key==="Enter") document.getElementById("name").focus(); });
+document.getElementById("code").addEventListener("change",function(){
+  var code=this.value.trim(); if(!code) return;
+  rpc("get_lists",{p_code:code}).then(function(rows){ var dl=document.getElementById("names"); dl.textContent=""; (rows||[]).forEach(function(r){dl.appendChild(el("option",{value:r.name}));}); }).catch(function(){});
+});
+document.getElementById("logout").onclick = function(){ showLogin(""); };
+document.getElementById("tMine").onclick = function(){ tab("mine"); };
+document.getElementById("tCrew").onclick = function(){ tab("crew"); };
+document.getElementById("scanBtn").onclick = function(){ document.getElementById("file").click(); };
+document.getElementById("file").onchange = function(){ scanFiles(this.files); this.value = ""; };
+var drop = document.getElementById("drop");
+drop.addEventListener("dragover",function(e){ e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave",function(){ drop.classList.remove("over"); });
+drop.addEventListener("drop",function(e){ e.preventDefault(); drop.classList.remove("over"); scanFiles(e.dataTransfer.files); });
+document.addEventListener("paste",function(e){
+  if (document.getElementById("app").classList.contains("hidden")) return;
+  var files = []; Array.prototype.forEach.call((e.clipboardData||{}).items||[], function(it){ if(it.kind==="file"){ var f=it.getAsFile(); if(f) files.push(f);} });
+  if (files.length) scanFiles(files);
+});
+document.getElementById("modal").addEventListener("click",function(e){ if(e.target.id==="modal") closeModal(); });
+setInterval(function(){ if (!document.hidden && !document.getElementById("app").classList.contains("hidden") && !S.saveTimer) load().catch(function(){}); }, 30000);
+
+if (S.code && S.name) { document.getElementById("code").value = S.code; document.getElementById("name").value = S.name; enter(); } else showLogin("");
+</script>
+</body>
+</html>
