@@ -10,7 +10,7 @@
   var KEYS = Object.keys(REF_BOX);
   var CELL = 76;                          // every item is resized to this many pixels per grid square
   var SCALES = [0.5, 0.6, 0.68, 0.76, 0.84, 0.92];
-  var MIN_SCORE = 0.68, MIN_MARGIN = 0.15;
+  var MIN_SCORE = 0.68, MIN_MARGIN = 0.15, MAX_TINT = 0.11;
   // Digit shapes of the stack numbers, 6x9 brightness, 0-9
   var DIGITS = [[52,146,206,206,150,57,91,211,171,172,213,95,133,214,94,91,216,138,144,213,74,72,213,150,147,214,73,72,213,152,147,211,76,73,215,150,132,213,99,97,218,132,86,208,179,180,210,92,50,135,196,195,137,56],[19,54,116,185,136,37,29,152,207,230,150,38,37,106,121,212,151,40,44,45,74,211,150,41,47,41,75,212,149,41,47,44,76,211,150,40,47,45,76,210,150,37,47,43,75,214,154,39,47,44,77,195,143,43],[104,189,211,203,124,59,185,206,142,210,190,75,178,149,53,172,206,89,75,66,72,198,182,56,44,54,141,220,129,44,43,102,208,168,63,49,74,185,204,83,42,51,162,225,185,141,136,94,181,212,199,205,197,111],[61,157,207,205,157,63,120,217,164,166,217,105,112,150,77,116,215,128,57,87,144,189,198,88,44,75,169,216,192,80,56,64,70,128,213,128,115,162,76,83,212,146,130,223,176,174,214,107,73,161,204,201,147,64],[40,39,79,186,172,68,42,51,136,218,183,71,41,82,182,211,183,70,53,136,186,190,182,70,79,178,143,171,183,70,130,203,161,192,200,109,137,191,197,216,216,147,65,74,87,179,192,93,47,45,53,151,169,70],[73,186,209,206,191,90,80,201,167,126,121,67,90,202,150,102,59,42,100,214,206,206,156,58,77,145,126,162,210,102,53,56,39,99,211,135,107,147,72,105,212,129,111,209,167,178,208,93,65,145,197,193,138,57],[46,106,186,199,102,43,79,191,201,136,70,46,122,214,162,111,62,50,156,223,202,209,149,60,175,218,146,184,208,105,176,196,56,119,213,134,161,202,77,126,213,127,119,214,175,194,202,88,66,152,201,194,128,52],[106,203,213,214,221,196,79,119,125,145,212,183,54,43,42,108,210,132,47,47,54,160,205,87,46,47,75,205,172,52,49,49,107,226,131,41,48,56,163,217,91,47,57,74,208,182,65,49,59,109,207,125,55,51],[54,146,195,194,145,57,80,207,161,162,209,89,98,207,116,116,211,108,69,186,182,182,190,74,59,175,205,204,176,64,105,200,121,124,205,109,130,207,86,89,212,136,98,205,163,165,207,108,55,133,183,186,137,58],[60,143,198,195,130,52,98,208,169,179,206,87,134,212,92,104,214,117,141,212,87,98,218,133,112,217,165,166,225,129,69,160,201,204,219,112,47,64,107,172,203,85,50,84,151,201,154,59,50,114,192,152,76,49]];
 
@@ -25,7 +25,7 @@
 
   // ---------- Finding the grid ----------
   function colourMasks(im) {
-    var n = im.width * im.height, d = im.data, E = new Uint8Array(n), L = new Uint8Array(n), T = new Uint8Array(n);
+    var n = im.width * im.height, d = im.data, E = new Uint8Array(n), L = new Uint8Array(n), T = new Uint8Array(n), G = new Uint8Array(n);
     for (var i = 0, j = 0; i < n; i++, j += 4) {
       var r = d[j], g = d[j + 1], b = d[j + 2], v = Math.max(r, g, b), df = v - Math.min(r, g, b);
       if (v < 51 || df * 255 < 61 * v) continue;
@@ -33,8 +33,9 @@
       if (h >= 125 && h <= 160 && v <= 199) E[i] = 1;
       else if (h >= 18 && h <= 35 && s >= 91 && v >= 91 && v <= 219) L[i] = 1;
       else if (h >= 32 && h <= 44 && s > 200 && v > 215) T[i] = 1;
+      else if (h >= 44 && h <= 76 && s >= 85 && v >= 58 && v <= 150) G[i] = 1;
     }
-    return { E: open3(E, im.width, im.height), L: open3(L, im.width, im.height), T: T };
+    return { E: open3(E, im.width, im.height), L: open3(L, im.width, im.height), T: T, G: open3(G, im.width, im.height) };
   }
   function open3(m, w, h) {
     function pass(a, want) { // separable 3x3: erode (want=0) or dilate (want=1)
@@ -63,16 +64,21 @@
     }
     return out;
   }
-  // Grid square size in pixels: 76 on a 1080p screenshot, and it follows the screen height.
-  function findPitch(bl, H) {
-    var d = bl.map(function (b) { return b.w + 2; }), best = [0, 0];
+  // Grid square size in pixels: 76 on a 1920x1080 screenshot. It follows the screen height, and gets smaller on narrow screens (62 on 1440x1080).
+  function findPitch(bl, W, H) {
+    var d = bl.map(function (b) { return b.w + 2; }), best = [0, 0], p0 = H * 76 / 1080, p1 = p0 * Math.pow(W / H * 9 / 16, 0.703), p;
     function fit(p) { var s = 0; d.forEach(function (v) { var k = Math.round(v / p); if (k >= 1 && k <= 6 && Math.abs(v - k * p) < 0.03 * p) s += 1 / Math.sqrt(k); }); return s; }
-    var p0 = H * 76 / 1080, p;
-    for (p = 0.96 * p0; p <= 1.04 * p0; p += 0.125) if (fit(p) - Math.abs(p - p0) / p0 > best[0]) best = [fit(p) - Math.abs(p - p0) / p0, p];
-    if (best[0] < 1.5) for (p = 0.5 * p0; p <= 1.6 * p0; p += 0.25) if (fit(p) * 0.6 > best[0]) best = [fit(p) * 0.6, p];
+    (Math.abs(p1 - p0) < 0.01 * p0 ? [p0] : [p1, p0]).forEach(function (q) { for (p = 0.96 * q; p <= 1.04 * q; p += 0.125) { var f = fit(p) - Math.abs(p - q) / q; if (f > best[0]) best = [f, p, q]; } });
+    if (best[0] < 0.9) for (p = 0.5 * p0; p <= 1.6 * p0; p += 0.25) if (fit(p) * 0.6 > best[0]) best = [fit(p) * 0.6, p, 0];
     if (!best[1]) return 0;
-    var sv = 0, sk = 0; d.forEach(function (v) { var k = Math.round(v / best[1]); if (k >= 1 && k <= 6 && Math.abs(v - k * best[1]) < 0.035 * best[1]) { sv += v; sk += k; } });
-    return sk ? sv / sk : best[1];
+    // Fine-tune: all items in one storage must sit on the same grid lines
+    var ok = bl.filter(function (b) { var v = b.w + 2, k = Math.round(v / best[1]); return k >= 1 && k <= 6 && Math.abs(v - k * best[1]) < 0.045 * best[1]; }), top = [-1e9, best[1]], mid = best[2] || best[1], span = best[2] ? 0.006 : 0.03;
+    for (p = mid * (1 - span); p <= mid * (1 + span); p += 0.02) {
+      var sc = -Math.abs(p - mid) / mid * 10;
+      for (var i = 0; i < ok.length; i++) for (var j = 0; j < i; j++) { var dx = ok[i].x - ok[j].x, dy = ok[i].y + ok[i].h - ok[j].y - ok[j].h; if (Math.abs(dx) < 6.2 * p && Math.abs(dy) < 12 * p && Math.abs(dx / mid - Math.round(dx / mid)) < 0.12 && Math.abs(dy / mid - Math.round(dy / mid)) < 0.12) sc += Math.cos(6.2832 * dx / p) + Math.cos(6.2832 * dy / p) - 1; }
+      if (sc > top[0]) top = [sc, p];
+    }
+    return top[1];
   }
   function findGrids(bl, p) {
     var G = [];
@@ -137,6 +143,91 @@
     return { w: ow, h: oh, d: o };
   }
 
+  // ---------- Every item in the storage and the bag, also those that are not collectibles ----------
+  // The storage and the bag are 6 x 9 squares at a fixed distance from the right edge, on 16:9 and on 4:3 screens.
+  var LAYOUT = { box: 17.25, bag: 10.575 };
+  function medians(im, x0, x1, y0, y1) { return patch(im, x0, y0, Math.max(1, Math.round(x1 - x0)), Math.max(1, Math.round(y1 - y0))); }
+  function apart(a, b) { return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]); }
+  // How clear the line between two squares is. (x, y) is the corner of the upper/left square.
+  function border(im, x, y, p, vert) {
+    var u = p / 62, res = 1e9, k = Math.max(3, Math.round(4 * u));
+    [[3 * u, 9 * u], [p - 10 * u, p - 3 * u]].forEach(function (w) {
+      var top = 0; for (var o = -2; o <= 1; o++) {
+        var at = Math.round((vert ? x : y) + p) + o, f = function (q) { return vert ? medians(im, q, q + 1, y + w[0], y + w[1]) : medians(im, x + w[0], x + w[1], q, q + 1); }, g = f(at), a = f(at - k), b = f(at + k);
+        top = Math.max(top, Math.min(apart(g, a), apart(g, b)), apart(a, b));
+      }
+      res = Math.min(res, top);
+    });
+    return res;
+  }
+  // An item that is two squares wide is drawn across the line between them. High value: something crosses the line.
+  function crosses(im, x, y, p) {
+    var res = 1e9; [-5, 4].forEach(function (o) {
+      var X = Math.round(x + p + o * p / 62), a = Math.round(y + 0.15 * p), b = Math.round(y + 0.85 * p), v = [], d = [], i;
+      for (i = a; i < b; i++) { var k = (i * im.width + X) * 4; v.push(im.data[k] + im.data[k + 1] + im.data[k + 2]); }
+      var t = median(v.slice(0, 4)), e = median(v.slice(-4)); for (i = 0; i < v.length; i++) d.push(Math.abs(v[i] - t - (e - t) * i / (v.length - 1)));
+      d.sort(function (p, q) { return p - q; }); res = Math.min(res, d[Math.floor(d.length * 0.85)]);
+    });
+    return res;
+  }
+  // The description box beside the mouse: [x0, y0, x1, y1]
+  function tooltips(im, bl, p) {
+    return bl.filter(function (b) { return Math.abs(b.w / p - 4.62) < 0.14 && b.h > 0.45 * p && b.h < 0.95 * p; }).map(function (b) {
+      var x = b.x + Math.round(0.12 * p), y = b.y + b.h + Math.round(0.1 * p), c = medians(im, x, x + 3, y, y + 3), off = 0;
+      while (y < im.height - 4 && off < 4) { y++; off = apart(medians(im, x, x + 3, y, y + 1), c) > 60 ? off + 1 : 0; }
+      return [b.x, b.y, b.x + b.w, y - off];
+    });
+  }
+  function findAll(im, side, bl, tips, p) {
+    var X = im.width - LAYOUT[side] * p, Y = 0.4947 * im.height - 4.5 * p, sx = 0, sy = 0, cy = 0, n = 0, c, r, k;
+    bl.forEach(function (b) {
+      var q = (b.x - X) / p, w = (b.w + 2) / p; if (q < -0.1 || q > 5.1 || Math.abs(q - Math.round(q)) > 0.09 || w > 4.1 || Math.abs(w - Math.round(w)) > 0.06 || b.y < Y - 0.1 * p || b.y + b.h > Y + 9.1 * p) return;
+      var f = 6.2832 * (b.y + b.h + 1 - Y) / p; sx += (q - Math.round(q)) * p; sy += Math.sin(f); cy += Math.cos(f); n++;
+    });
+    if (!n || Math.sqrt(sx / n * sx / n) > 0.08 * p) return null;
+    X += sx / n; Y += Math.atan2(sy, cy) / 6.2832 * p;
+    var cells = {}, id = function (c, r) { return c + "," + r; }, lim = 0.4947 * im.height - 4.56 * p, end = 0.4947 * im.height + 4.56 * p, u = p / 62;
+    for (r = -1; r < 10; r++) for (c = 0; c < 6; c++) {
+      var x = X + c * p, y = Y + r * p; if (y < lim || y + p > end) continue;
+      var v = [], x1 = Math.round(x + p - 6 * u), y1 = Math.round(y + p - 6 * u); for (var j = Math.round(y + 6 * u); j < y1; j++) for (var i = Math.round(x + 6 * u); i < x1; i++) { k = (j * im.width + i) * 4; v.push(im.data[k] + im.data[k + 1] + im.data[k + 2]); }
+      v.sort(function (a, b) { return a - b; });
+      var hid = tips.some(function (t) { return t[0] < x + 0.9 * p && t[2] > x + 0.1 * p && t[1] < y + 0.9 * p && t[3] > y + 0.1 * p; });
+      cells[id(c, r)] = { c: c, r: r, x: x, y: y, on: !hid && v[Math.floor(v.length * 0.995)] - v[Math.floor(v.length * 0.005)] > 130, hid: hid, g: 0 };
+    }
+    // Join the squares that belong to the same item
+    var list = Object.keys(cells).map(function (q) { return cells[q]; }), par = list.map(function (_, i) { return i; }), bad = {};
+    var root = function (i) { while (par[i] !== i) i = par[i]; return i; };
+    list.forEach(function (a, i) { a.i = i; });
+    list.forEach(function (a) {
+      if (!a.on) return; var b = cells[id(a.c + 1, a.r)], d = cells[id(a.c, a.r + 1)];
+      if (b && b.on) { var l = border(im, a.x, a.y, p, true); if (l < 24) { var s = crosses(im, a.x, a.y, p); if (s > 30) par[root(a.i)] = root(b.i); else if (l < 6) bad[a.i] = bad[b.i] = 1; } }
+      if (d && d.on && border(im, a.x, a.y, p, false) < 24) par[root(a.i)] = root(d.i);
+    });
+    var groups = {}; list.forEach(function (a) { if (a.on) (groups[root(a.i)] = groups[root(a.i)] || []).push(a); });
+    var out = [], hidden = 0;
+    Object.keys(groups).forEach(function (g) {
+      var m = groups[g], c0 = 99, c1 = -99, r0 = 99, r1 = -99; m.forEach(function (a) { c0 = Math.min(c0, a.c); c1 = Math.max(c1, a.c); r0 = Math.min(r0, a.r); r1 = Math.max(r1, a.r); });
+      var w = c1 - c0 + 1, h = r1 - r0 + 1; if (w * h !== m.length || w > 5 || h > 3 || m.some(function (a) { return bad[a.i]; })) { hidden += m.length; return; }
+      out.push({ c: c0, r: r0, w: w, h: h, x: X + c0 * p, y: Y + r0 * p });
+    });
+    return { side: side, x: X, y: Y, items: out, hidden: hidden };
+  }
+  // A small picture of the item in numbers. Two pictures of the same item are almost equal, whatever the screen size.
+  var SIG = 9;
+  function signature(im, x, y, w, h, p) {
+    var u = p / 62, t = crop(im, x + 5 * u, y + 5 * u, w * p - 10 * u, h * p - 10 * u, SIG * 3, SIG * 3), o = [];
+    for (var j = 0; j < SIG; j++) for (var i = 0; i < SIG; i++) for (var c = 0; c < 3; c++) { var s = 0; for (var b = 0; b < 3; b++) for (var a = 0; a < 3; a++) s += t.d[((j * 3 + b) * SIG * 3 + i * 3 + a) * 3 + c]; o.push(Math.min(15, Math.round(s / 9 / 16)).toString(16)); }
+    return w + "x" + h + ":" + o.join("");
+  }
+  // 1 = same picture. The stack number (lower right) is left out, because it changes.
+  function alike(a, b) {
+    var p = a.indexOf(":") + 1; if (a.slice(0, p) !== b.slice(0, p) || a.length !== b.length) return 0;
+    var m = [0, 0], n = 0, x = [], y = []; for (var j = 0; j < SIG; j++) for (var i = 0; i < SIG; i++) { if (j >= 6 && i >= 4) continue; for (var c = 0; c < 3; c++) { var k = p + (j * SIG + i) * 3 + c; x.push(parseInt(a[k], 16)); y.push(parseInt(b[k], 16)); } }
+    n = x.length; for (i = 0; i < n; i++) { m[0] += x[i] / n; m[1] += y[i] / n; }
+    var s = 0, v = 0, w = 0; for (i = 0; i < n; i++) { s += (x[i] - m[0]) * (y[i] - m[1]); v += (x[i] - m[0]) * (x[i] - m[0]); w += (y[i] - m[1]) * (y[i] - m[1]); }
+    return v && w ? s / Math.sqrt(v * w) : 0;
+  }
+
   function Scanner(icons) { this.icons = icons; this.cache = {}; this.fg = {}; }
   // Which pixels of the reference icon are the item itself (the rest is dark background)
   Scanner.prototype.foreground = function (key) {
@@ -172,7 +263,7 @@
     for (var i = 0; i < scales.length; i++) {
       var nw = Math.round(b[2] * fit * scales[i]), nh = Math.round(b[3] * fit * scales[i]); if (nw < 8 || nh < 8 || nw > roi.w - 2 || nh > roi.h - 2) continue;
       var t = this.template(key, nw, nh)[few ? "few" : "full"], cx = (roi.w - nw) / 2, cy = (roi.h - nh) / 2, D = 8, st = few ? 2 : 1; if (t.n < 12) continue;
-      for (var y = Math.max(0, Math.floor(cy - D)); y <= Math.min(roi.h - nh, cy + D); y += st) for (var x = Math.max(0, Math.floor(cx - D)); x <= Math.min(roi.w - nw, cx + D); x += st) { var v = ncc(roi, t, x, y); if (v > best.s) best = { s: v, scale: scales[i] }; }
+      for (var y = Math.max(0, Math.floor(cy - D)); y <= Math.min(roi.h - nh, cy + D); y += st) for (var x = Math.max(0, Math.floor(cx - D)); x <= Math.min(roi.w - nw, cx + D); x += st) { var v = ncc(roi, t, x, y); if (v > best.s) best = { s: v, scale: scales[i], x: x, y: y, w: nw, h: nh }; }
     }
     return best;
   };
@@ -180,14 +271,21 @@
     var me = this, few = KEYS.filter(function (k) { var b = REF_BOX[k], q = b[2] / b[3]; return rarityOf(k) === cls && !(wide > tall && q < 0.95) && !(tall > wide && q > 1.05); })
       .map(function (k) { var r = me.scoreKey(roi, k, true, SCALES); return { k: k, s: r.s, scale: r.scale }; }).sort(function (a, b) { return b.s - a.s; });
     if (!few.length || few[0].s < 0.4) return null;
-    var top = few.slice(0, 4).map(function (f) { var r = me.scoreKey(roi, f.k, false, [f.scale - 0.04, f.scale, f.scale + 0.04]); return { k: f.k, s: r.s }; }).sort(function (a, b) { return b.s - a.s; });
-    return { key: top[0].k, score: top[0].s, margin: top[0].s - (top[1] ? top[1].s : 0) };
+    var top = few.slice(0, 4).map(function (f) { var r = me.scoreKey(roi, f.k, false, [f.scale - 0.04, f.scale, f.scale + 0.04]); return { k: f.k, s: r.s, at: r }; }).sort(function (a, b) { return b.s - a.s; });
+    return { key: top[0].k, score: top[0].s, margin: top[0].s - (top[1] ? top[1].s : 0), tint: this.tint(roi, top[0].k, top[0].at) };
+  };
+
+  // Difference in colour tone between the icon and what was found (0 = same). A pink bottle has the shape of a brown one, but not the tone.
+  Scanner.prototype.tint = function (roi, key, at) {
+    var t = this.template(key, at.w, at.h).full, b = REF_BOX[key], ref = crop(this.icons, b[0], b[1], b[2], b[3], at.w, at.h).d, p = [0, 0, 0], q = [0, 0, 0];
+    for (var i = 0; i < t.n; i++) for (var c = 0; c < 3; c++) { p[c] += ref[(t.Y[i] * at.w + t.X[i]) * 3 + c]; q[c] += roi.d[((at.y + t.Y[i]) * roi.w + at.x + t.X[i]) * 3 + c]; }
+    var sp = p[0] + p[1] + p[2], sq = q[0] + q[1] + q[2]; return Math.abs(p[0] / sp - q[0] / sq) + Math.abs(p[1] / sp - q[1] / sq) + Math.abs(p[2] / sp - q[2] / sq);
   };
 
   // ---------- Stack number in the lower right corner ----------
-  function glyphs(roi) {
+  function glyphs(roi, min) {
     var x0 = roi.w - 48, y0 = roi.h - 24, w = 46, h = 22, m = new Uint8Array(w * h), g = new Float32Array(w * h);
-    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) { var k = ((y0 + y) * roi.w + x0 + x) * 3, v = Math.min(roi.d[k], roi.d[k + 1], roi.d[k + 2]); g[y * w + x] = v; m[y * w + x] = v > 150 ? 1 : 0; }
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) { var k = ((y0 + y) * roi.w + x0 + x) * 3, v = Math.min(roi.d[k], roi.d[k + 1], roi.d[k + 2]); g[y * w + x] = v; m[y * w + x] = v > (min || 150) ? 1 : 0; }
     return blobs(m, w, h, 2, 8).filter(function (b) { return b.h >= 10 && b.h <= 16 && b.w <= 11 && b.y + b.h >= h - 8 && b.y + b.h <= h - 2; }).sort(function (a, b) { return b.x - a.x; }).map(function (b) {
       // 6x9 samples in a fixed 8 pixel wide box (so a narrow 1 stays narrow), tried at a few tiny offsets
       function look(dx, dy) { var o = [], W = 8, bx = b.x + b.w / 2 - W / 2 + dx; for (var j = 0; j < 9; j++) for (var i = 0; i < 6; i++) {
@@ -198,14 +296,19 @@
     });
   }
   function corr(a, b) { var n = a.length, ma = 0, mb = 0, i, s = 0, p = 0, q = 0; for (i = 0; i < n; i++) { ma += a[i] / n; mb += b[i] / n; } for (i = 0; i < n; i++) { s += (a[i] - ma) * (b[i] - mb); p += (a[i] - ma) * (a[i] - ma); q += (b[i] - mb) * (b[i] - mb); } return p && q ? s / Math.sqrt(p * q) : 0; }
+  // On small screens the numbers are blurred, so a lower brightness is tried when nothing was found.
   function readCount(roi) {
-    var gs = glyphs(roi), txt = "", edge = null;
+    for (var t = 0; t < 3; t++) { var n = readAt(roi, [150, 128, 110][t]); if (n) return n; }
+    return 1;
+  }
+  function readAt(roi, min) {
+    var gs = glyphs(roi, min), txt = "", edge = null;
     for (var i = 0; i < gs.length; i++) {
       var g = gs[i]; if (edge === null ? g.right > 8 : edge - (g.x + g.w) > 4) break;
       var best = [0, ""]; DIGITS.forEach(function (d, n) { g.all.forEach(function (v) { var c = corr(v, d); if (c > best[0]) best = [c, String(n)]; }); });
       if (best[0] < 0.8) break; txt = best[1] + txt; edge = g.x;
     }
-    var n = parseInt(txt, 10); return n >= 1 && n <= 99 ? n : 1;
+    var n = parseInt(txt, 10); return n >= 1 && n <= 99 ? n : 0;
   }
 
   // ---------- One screenshot ----------
@@ -213,10 +316,12 @@
   // X and Y are grid coordinates on the screen, so the same storage can be lined up between screenshots.
   Scanner.prototype.analyze = function (im) {
     var W = im.width, H = im.height, m = colourMasks(im), me = this, minW = 0.035 * H, minH = 0.014 * H;
-    var bl = blobs(m.E, W, H, minW, minH).concat(blobs(m.L, W, H, minW, minH)), p = findPitch(bl, H), out = { grids: [], items: [], desk: false };
+    var bl = blobs(m.E, W, H, minW, minH).concat(blobs(m.L, W, H, minW, minH)), p = findPitch(bl, W, H), out = { grids: [], items: [], desk: false };
     // The Collections table shows what you still NEED (0/1), not what you own. Its selected tab is a small bright green button.
     out.desk = blobs(m.T, W, H, 0.07 * H, 0.03 * H).some(function (b) { var q = b.w / b.h; return b.w < 0.14 * H && q > 1.8 && q < 3 && b.a / (b.w * b.h) > 0.6 && b.y < 0.35 * H && b.x < 0.56 * W; });
     if (!p) return out;
+    out.p = p; out.others = []; out.hidden = 0; out.full = {};
+    var green = blobs(m.G, W, H, minW, minH), tips = tooltips(im, bl.concat(green), p), all = ["box", "bag"].map(function (s) { return out.desk && s === "box" ? null : findAll(im, s, bl.concat(green), tips, p); });
     findGrids(bl, p).forEach(function (g) {
       var side = g.x + g.c0 * p > 0.5 * W ? "bag" : "box"; if (out.desk && side === "box") return;
       var its = findItems(im, g, p), at = {}, cand = []; its.forEach(function (i) { at[i.c + "," + i.r] = i; });
@@ -224,14 +329,14 @@
         [1, 2].forEach(function (w) {
           if (w === 2) { var o = at[(i.c + 1) + "," + i.r]; if (!o || o.h !== i.h || o.cls !== i.cls) return; }
           var x = g.x + i.c * p, y = g.y + i.r * p, u = p / CELL, roi = crop(im, x + u, y + u, w * p - 2 * u, i.h * p - 2 * u, w * CELL - 2, i.h * CELL - 2), r = me.identify(roi, i.cls, w, i.h);
-          if (r && r.score >= MIN_SCORE && r.margin >= MIN_MARGIN) cand.push({ key: r.key, score: Math.round(r.score * 100) / 100, margin: Math.round(r.margin * 100) / 100, count: readCount(roi), c: i.c, r: i.r, w: w, h: i.h, rect: [Math.round(x), Math.round(y), Math.round(w * p), Math.round(i.h * p)] });
+          if (r && r.score >= MIN_SCORE && r.margin >= MIN_MARGIN && r.tint <= MAX_TINT) cand.push({ tint: r.tint, key: r.key, score: Math.round(r.score * 100) / 100, margin: Math.round(r.margin * 100) / 100, count: readCount(roi), c: i.c, r: i.r, w: w, h: i.h, rect: [Math.round(x), Math.round(y), Math.round(w * p), Math.round(i.h * p)] });
         });
       });
       var used = {}, gi = out.grids.length;
       cand.sort(function (a, b) { return b.score - a.score; }).forEach(function (k) {
         var cl = [], a, b; for (a = 0; a < k.w; a++) for (b = 0; b < k.h; b++) cl.push((k.c + a) + "," + (k.r + b));
-        if (cl.some(function (id) { return used[id]; })) return; cl.forEach(function (id) { used[id] = 1; });
-        out.items.push({ key: k.key, count: k.count, score: k.score, margin: k.margin, grid: gi, c: k.c, r: k.r, w: k.w, h: k.h, rect: k.rect });
+        if (cl.some(function (id) { return used[id]; }) || out.items.some(function (o) { return Math.min(k.rect[0] + k.rect[2], o.rect[0] + o.rect[2]) - Math.max(k.rect[0], o.rect[0]) > 0.4 * p && Math.min(k.rect[1] + k.rect[3], o.rect[1] + o.rect[3]) - Math.max(k.rect[1], o.rect[1]) > 0.4 * p; })) return; cl.forEach(function (id) { used[id] = 1; });
+        out.items.push({ tint: k.tint, key: k.key, count: k.count, score: k.score, margin: k.margin, grid: gi, c: k.c, r: k.r, w: k.w, h: k.h, rect: k.rect });
       });
       // What every square looks like (5x5 colours), used to line up two screenshots of the same storage
       var cells = {}, u = p / CELL, top = 0.174 * H, bot = 0.815 * H;
@@ -243,6 +348,19 @@
         cells[c + "," + r] = { v: v, e: hi - lo < 130 ? 1 : 0 };
       }
       out.grids.push({ side: side, x: g.x / p, y: g.y / p, cells: cells });
+    });
+    all.forEach(function (g) {
+      if (!g) return; out.full[g.side] = 1; out.hidden += g.hidden;
+      g.items.forEach(function (i) {
+        var x = i.x, y = i.y, w = i.w * p, h = i.h * p, u = p / CELL;
+        if (out.items.some(function (k) { var R = k.rect; return Math.min(x + w, R[0] + R[2]) - Math.max(x, R[0]) > 0.3 * p && Math.min(y + h, R[1] + R[3]) - Math.max(y, R[1]) > 0.3 * p; })) return;
+        var cls = classOf(medians(im, x + 2 * u, x + 6 * u, y + h - 9 * u, y + h - 4 * u)), roi = crop(im, x + u, y + u, w - 2 * u, h - 2 * u, i.w * CELL - 2, i.h * CELL - 2), r = cls && i.w <= 2 && i.h <= 2 ? me.identify(roi, cls, i.w, i.h) : null;
+        if (r && r.score >= MIN_SCORE && r.margin >= MIN_MARGIN && r.tint <= MAX_TINT) { // a collectible the first look missed
+          for (var gi = 0; gi < out.grids.length; gi++) { var G = out.grids[gi], c = x / p - G.x, q = y / p - G.y; if (G.side === g.side && Math.abs(c - Math.round(c)) < 0.12 && Math.abs(q - Math.round(q)) < 0.12) break; }
+          if (gi < out.grids.length) { out.items.push({ tint: r.tint, key: r.key, count: readCount(roi), score: Math.round(r.score * 100) / 100, margin: Math.round(r.margin * 100) / 100, grid: gi, c: Math.round(c), r: Math.round(q), w: i.w, h: i.h, rect: [Math.round(x), Math.round(y), Math.round(w), Math.round(h)] }); return; }
+        }
+        out.others.push({ side: g.side, c: i.c, r: i.r, w: i.w, h: i.h, cls: cls, count: readCount(roi), rect: [Math.round(x), Math.round(y), Math.round(w), Math.round(h)], sig: signature(im, x, y, i.w, i.h, p), near: r && r.score >= 0.64 && r.tint <= 0.13 ? r.key : null, score: r ? Math.round(r.score * 100) / 100 : 0 });
+      });
     });
     return out;
   };
@@ -297,7 +415,7 @@
     return { counts: counts, boxes: boxes.length, repeats: repeats };
   }
 
-  root.RobRun = { Scanner: Scanner, combine: combine, lineUp: lineUp, _glyphs: glyphs, _count: readCount, _corr: corr, _digits: DIGITS, _crop: crop };
+  root.RobRun = { Scanner: Scanner, combine: combine, lineUp: lineUp, alike: alike, _all: findAll, _sig: signature, _tips: tooltips, _glyphs: glyphs, _count: readCount, _corr: corr, _digits: DIGITS, _crop: crop };
   if (typeof module !== "undefined") module.exports = root.RobRun;
 
   // ---------- Worker ----------
