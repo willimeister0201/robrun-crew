@@ -406,7 +406,15 @@ function sellCleared(){ var t=sellMine().cleared_at; return t?Date.parse(t):0; }
 function sellSync(d){
   SELL_LOCAL = !MOCK && d.sell_v===undefined;
   if (!MOCK && !SELL_LOCAL && d.sell_v===S.sellV) return Promise.resolve();
-  return rpc("get_sell",{p_code:S.code}).then(function(r){ S.sell=r.lists||[]; S.keeps=r.keeps||[]; S.sellV=r.v; sellNews(); }).catch(function(){});
+  return rpc("get_sell",{p_code:S.code}).then(moveSell).then(function(r){ S.sell=r.lists||[]; S.keeps=r.keeps||[]; S.sellV=r.v; sellNews(); }).catch(function(){});
+}
+// The list was only in this browser until the database was ready. Move it over once.
+function moveSell(r){
+  if (MOCK || SELL_LOCAL || !localStorage.getItem("robrun_sell")) return r;
+  var d=JSON.parse(localStorage.getItem("robrun_sell")), mine=(d.lists||{})[S.name], has=(r.lists||[]).some(function(l){return l.name===S.name&&l.items.length;}), p=Promise.resolve();
+  if (mine&&mine.items.length&&!has) p=p.then(function(){ return rpc("save_sell",{p_code:S.code,p_name:S.name,p_items:mine.items,p_new:0,p_gone:false}); });
+  (d.keeps||[]).forEach(function(k){ if (!(r.keeps||[]).some(function(x){return RobRun.alike(x.s,k.s)>RobRun.SAME;})) p=p.then(function(){ return rpc("keep_item",{p_code:S.code,p_sig:k.s,p_img:k.i,p_who:S.name}); }); });
+  return p.then(function(){ localStorage.removeItem("robrun_sell"); return rpc("get_sell",{p_code:S.code}); });
 }
 // Tell when somebody got more to sell since last time
 function sellNews(){
