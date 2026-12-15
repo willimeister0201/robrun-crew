@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#121018;--card:#1c1828;--line:#2a2635;--text:#f2eff7;--muted:#a39fb0;--epic:#b794f6;--epicbg:#2a1f45;--epicln:#3a2d5c;--leg:#f5b942;--legbg:#3a2c10;--legln:#5a4518;--ok:#5bd68a}
+:root{--bg:#121018;--card:#1c1828;--line:#2a2635;--text:#f2eff7;--muted:#a39fb0;--epic:#b794f6;--epicbg:#2a1f45;--epicln:#3a2d5c;--leg:#f5b942;--legbg:#3a2c10;--legln:#5a4518;--ok:#5bd68a;--sellbg:#173524}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;font-size:14px}
 h1,h2,h3{font-family:'Space Grotesk',sans-serif;margin:0}
@@ -145,7 +145,14 @@ td .bar{gap:6px;justify-content:flex-end}
   <div class="drop" id="drop">Drop or paste (Ctrl+V) screenshots of your bag or storage here. Full-size screenshots (Steam F12) work best.</div>
   <div id="mine"></div>
   <div id="crew" class="hidden"></div>
-  <div id="sell" class="hidden"></div>
+  <div id="sell" class="hidden">
+    <div class="sec panel">
+      <label for="find" style="margin-top:0">Can I sell it?</label>
+      <input id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Type an item, for example lighter">
+      <div id="findOut" aria-live="polite"></div>
+    </div>
+    <div id="sellList"></div>
+  </div>
   <div id="where" class="hidden"></div>
   <div id="wipes" class="hidden"></div>
   <div id="tools" class="hidden"></div>
@@ -156,6 +163,7 @@ td .bar{gap:6px;justify-content:flex-end}
 
 <script src="config.js"></script>
 <script src="scan.js?v=4"></script>
+<script src="items.js?v=1"></script>
 <script>
 "use strict";
 // ---------- Data ----------
@@ -427,8 +435,27 @@ function soldAll(l){ // things you keep stay known, so they don't come back as n
 }
 function keepOne(o){ rpc("keep_item",{p_code:S.code,p_sig:o.s,p_img:o.i,p_who:S.name}).then(load).then(function(){ toast("Never listed again","Undo",function(){ unkeep(keptId(o)||[]); }); }).catch(function(e){ toast("Could not save: "+e.message); }); }
 function unkeep(ids){ rpc("unkeep_items",{p_code:S.code,p_ids:ids}).then(load).catch(function(e){ toast("Could not save: "+e.message); }); }
+// ---------- Search: is this item in a collection, or can it be sold? ----------
+var RAR = {X:"Exotic",L:"Legendary",E:"Purple",U:"Green",C:"Grey"};
+var KEY_OF = {}; for (var nk in NAMES) KEY_OF[NAMES[nk].toLowerCase()] = nk;
+var FIND = ITEMS.map(function(i){ return {name:i[0],r:i[1],p:i[2],gear:i[3],key:KEY_OF[i[0].toLowerCase()]}; });
+function setsWith(k){ var o=[]; ["E","L"].forEach(function(r){ SETS[r].forEach(function(set,i){ set[1].forEach(function(p){ if(p[0]===k) o.push(setName(r,i)+(p[1]>1?" (needs "+p[1]+")":"")); }); }); }); return o; }
+function renderFind(){
+  var out=document.getElementById("findOut"), q=document.getElementById("find").value.trim(); out.textContent=""; if (q.length<2) return;
+  var hits=findItems(q,FIND);
+  if (!hits.length) { out.appendChild(el("p",{"class":"muted",text:"Nothing looks like \u201c"+q+"\u201d. Try another word, like what kind of item it is."})); return; }
+  hits.slice(0,8).forEach(function(h){
+    var it=FIND[h[0]], price=it.p?money(it.p)+" to "+money(Math.round(it.p*1.5)):"", pill, text;
+    if (it.key) { var n=crewCount(it.key); pill=["Keep",rar(it.key)==="E"?"var(--epicbg)":"var(--legbg)"]; text="Collection item: "+setsWith(it.key).join(" and ")+". The crew has "+n+"."; }
+    else if (it.gear) { pill=["Useful","var(--line)"]; text="In no collection, but it is gear you may want to use."+(price?" Sells for "+price+".":""); }
+    else { pill=["Sell","var(--sellbg)"]; text="In no collection. "+(price?"Sells for "+price+".":"The price is not known."); }
+    out.appendChild(el("div",{"class":"found"},[it.key?ico(it.key):null,el("div",{style:"flex:1"},[it.name+(it.r&&!it.key?" \u00b7 "+RAR[it.r]:""),el("div",{"class":"need",text:text})]),el("span",{"class":"pill",style:"background:"+pill[1],text:pill[0]})]));
+  });
+  out.appendChild(el("p",{"class":"muted",style:"font-size:12px;margin-bottom:0",text:(hits.length>8?"Showing 8 of "+hits.length+". Type more to narrow it down. ":"")+"Fence price for one item, from notoriety 1 to 5. Prices can change when the game is updated."}));
+}
+document.getElementById("find").addEventListener("input",renderFind);
 function renderSell(){
-  var root=document.getElementById("sell"), open=root.querySelector("details[open]"); root.textContent="";
+  var root=document.getElementById("sellList"), open=root.querySelector("details[open]"); root.textContent="";
   var all=S.sell.filter(function(l){return visible(l).length;}).sort(function(a,b){ return (b.name===S.name)-(a.name===S.name) || a.name.localeCompare(b.name); });
   document.getElementById("tSell").textContent = "Sell"+(all.length?" ("+all.reduce(function(t,l){return t+sellCount(visible(l));},0)+")":"");
   root.appendChild(el("div",{"class":"sec"},[el("h2",{text:"To sell"}),el("p",{"class":"lead muted",text:"Everything from your screenshots that is in no collection. Money and ammo are left out. Press Keep on things you never want to sell, like keys and tools, and they stay off the list."+(SELL_LOCAL?" For now, this list is only in your own browser.":"")})]));
