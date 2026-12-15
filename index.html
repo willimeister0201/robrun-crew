@@ -89,12 +89,14 @@ header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:s
     </div>
     <div class="bar">
       <div class="tabs"><button id="tMine" class="on">My list</button><button id="tCrew">Crew</button></div>
-      <button class="primary" id="scanBtn">Scan screenshot</button>
+      <button class="primary hidden" id="folderBtn">Scan new screenshots</button>
+      <button id="scanBtn">Scan screenshot</button>
       <button id="logout">Switch user</button>
     </div>
   </header>
   <input type="file" id="file" accept="image/*" multiple class="hidden">
-  <div class="drop" id="drop">Drop or paste (Ctrl+V) a screenshot of your bag or storage here. Use a full-size screenshot (Steam F12) for best results.</div>
+  <div class="muted hidden" id="folderInfo" style="margin:0 0 10px"></div>
+  <div class="drop" id="drop">Drop or paste (Ctrl+V) screenshots of your bag or storage here. Full-size screenshots (Steam F12) work best.</div>
   <div id="mine"></div>
   <div id="crew" class="hidden"></div>
 </div>
@@ -260,7 +262,7 @@ function getScanner(cv){
     var im = new Image(); im.onload=function(){ var m=imgToMat(cv,im); scanner=new RobRunScanner(cv,m); m.delete(); res(scanner); }; im.onerror=function(){rej(new Error("icons.png missing"));}; im.src="icons.png";
   });
 }
-function scanFiles(files){
+function scanFiles(files, after){
   files = Array.prototype.filter.call(files, function(f){return /^image\//.test(f.type);});
   if (!files.length) return;
   modal([el("h2",{text:"Scanning…"}),el("p",{"class":"muted",id:"scanMsg",text:"Loading the image engine (first time only, about 10 MB)."})]);
@@ -271,13 +273,13 @@ function scanFiles(files){
       return new Promise(function(res){ setTimeout(res, 30); }).then(function(){
         return new Promise(function(res,rej){
           var url = URL.createObjectURL(f), im = new Image();
-          im.onload = function(){ try{ var m = imgToMat(cv, im); var r = sc.scan(m); m.delete(); r.forEach(function(x){ found[x.key]=(found[x.key]||0)+1; }); res(); } catch(e){ rej(e); } finally { URL.revokeObjectURL(url); } };
+          im.onload = function(){ try{ var m = imgToMat(cv, im); var r = sc.scan(m); m.delete(); var here={}; r.forEach(function(x){ here[x.key]=(here[x.key]||0)+1; }); for (var k in here) found[k]=Math.max(found[k]||0, here[k]); res(); } catch(e){ rej(e); } finally { URL.revokeObjectURL(url); } };
           im.onerror = function(){ URL.revokeObjectURL(url); rej(new Error("Could not read that image.")); };
           im.src = url;
         });
       });
     }); }, Promise.resolve());
-  }); }).then(function(){ showFound(found); }).catch(function(e){ modal([el("h2",{text:"Scan failed"}),el("p",{text:e.message}),el("button",{text:"Close",onclick:closeModal})]); });
+  }); }).then(function(){ if (after) after(); showFound(found); }).catch(function(e){ modal([el("h2",{text:"Scan failed"}),el("p",{text:e.message}),el("button",{text:"Close",onclick:closeModal})]); });
 }
 function showFound(found){
   var keys = Object.keys(found).sort(function(a,b){return ORDER.indexOf(a)-ORDER.indexOf(b);});
@@ -296,6 +298,62 @@ function showFound(found){
 }
 function modal(kids){ var b=document.getElementById("modalBox"); b.textContent=""; kids.forEach(function(k){b.appendChild(k);}); document.getElementById("modal").classList.remove("hidden"); }
 function closeModal(){ document.getElementById("modal").classList.add("hidden"); }
+
+
+// ---------- Screenshot folder (Chrome / Edge) ----------
+var FOLDER_OK = typeof window.showDirectoryPicker === "function";
+function idb(){ return new Promise(function(res,rej){ var r=indexedDB.open("robrun",1); r.onupgradeneeded=function(){ r.result.createObjectStore("kv"); }; r.onsuccess=function(){ res(r.result); }; r.onerror=function(){ rej(r.error); }; }); }
+function idbGet(k){ return idb().then(function(db){ return new Promise(function(res){ var q=db.transaction("kv").objectStore("kv").get(k); q.onsuccess=function(){ res(q.result); }; q.onerror=function(){ res(undefined); }; }); }); }
+function idbSet(k,v){ return idb().then(function(db){ return new Promise(function(res){ var t=db.transaction("kv","readwrite"); t.objectStore("kv").put(v,k); t.oncomplete=function(){ res(); }; t.onerror=function(){ res(); }; }); }); }
+function listImages(dir, out, depth){
+  var it = dir.values(), step = function(){ return it.next().then(function(n){
+    if (n.done) return out;
+    var e = n.value;
+    if (e.kind === "file" && /\.(jpe?g|png|webp)$/i.test(e.name)) return e.getFile().then(function(f){ out.push(f); return step(); });
+    if (e.kind === "directory" && depth < 2 && !/^thumbnails$/i.test(e.name)) return listImages(e, out, depth+1).then(step);
+    return step();
+  }); };
+  return step();
+}
+function folderInfo(dir){
+  var el2 = document.getElementById("folderInfo");
+  if (!FOLDER_OK) return;
+  var last = +localStorage.getItem("robrun_lastscan") || 0;
+  el2.classList.remove("hidden"); el2.textContent = "";
+  el2.appendChild(document.createTextNode(dir ? "Screenshot folder: " + dir.name + (last ? " · last scan " + new Date(last).toLocaleString() : "") + " · " : "No screenshot folder connected yet · "));
+  el2.appendChild(el("a",{href:"#",text:dir?"Change folder":"Connect folder",onclick:function(e){ e.preventDefault(); pickFolder(); }}));
+}
+function pickFolder(){
+  return window.showDirectoryPicker({id:"robrun-shots", mode:"read"}).then(function(dir){
+    localStorage.removeItem("robrun_lastscan"); pickedDir = dir;
+    return idbSet("shotsDir", dir).catch(function(){}).then(function(){ folderInfo(dir); return dir; });
+  }).catch(function(e){ if (e.name !== "AbortError") toast("Could not open that folder: " + e.message); return null; });
+}
+var pickedDir = null;
+function scanFolder(){
+  idbGet("shotsDir").catch(function(){}).then(function(dir){
+    dir = dir || pickedDir;
+    if (!dir) return pickFolder();
+    return dir.queryPermission({mode:"read"}).then(function(p){ return p === "granted" ? p : dir.requestPermission({mode:"read"}); }).then(function(p){ return p === "granted" ? dir : pickFolder(); });
+  }).then(function(dir){
+    if (!dir) return;
+    var last = +localStorage.getItem("robrun_lastscan") || (Date.now() - 7*24*3600*1000);
+    return listImages(dir, [], 0).then(function(files){
+      var fresh = files.filter(function(f){ return f.lastModified > last; }).sort(function(a,b){ return b.lastModified - a.lastModified; });
+      if (!fresh.length) { toast("No new screenshots since the last scan."); return; }
+      var take = fresh.slice(0, 40), newest = take[0].lastModified;
+      if (fresh.length > 40) toast("Scanning the 40 newest of " + fresh.length + " new screenshots.");
+      scanFiles(take, function(){ localStorage.setItem("robrun_lastscan", String(newest)); folderInfo(dir); });
+    });
+  }).catch(function(e){ toast("Folder scan failed: " + e.message); });
+}
+if (FOLDER_OK) {
+  document.getElementById("folderBtn").classList.remove("hidden");
+  document.getElementById("folderBtn").onclick = scanFolder;
+  idbGet("shotsDir").then(folderInfo).catch(function(){});
+} else {
+  document.getElementById("scanBtn").classList.add("primary");
+}
 
 // ---------- Login and wiring ----------
 function showLogin(msg){
