@@ -69,6 +69,24 @@ a{color:var(--epic)}
 .give input{width:60px;padding:5px 8px}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted);margin-right:6px}
 .dot.on{background:var(--ok)}
+select{font:inherit;background:#0d0b12;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.lead{max-width:760px;line-height:1.5;margin:6px 0 14px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.panel h3{font-size:18px;margin-bottom:4px}
+.place{display:flex;flex-direction:column;gap:10px}
+.place.top{border-color:var(--epic)}
+.why{font-size:12px;color:var(--muted)}
+.why b{color:var(--ok);font-weight:600}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:14px;align-items:start}
+table{border-collapse:collapse;width:100%;margin-top:8px}
+th,td{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:500}
+.calc{display:grid;grid-template-columns:minmax(0,1fr) 90px;gap:8px 12px;align-items:center;margin-top:10px}
+.calc label{margin:0;color:var(--text)}
+.calc input,.calc select{padding:7px 10px;width:100%}
+.big{font:700 26px 'Space Grotesk',sans-serif}
+.wipe.soon{color:var(--leg)}
+.money{display:flex;flex-wrap:wrap;gap:14px 34px;align-items:flex-end}
 .hidden{display:none!important}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#2d2840;padding:10px 16px;border-radius:10px;z-index:20}
 </style>
@@ -94,10 +112,10 @@ a{color:var(--epic)}
   <header>
     <div>
       <h1 style="font-size:30px">ROB RUN Crew</h1>
-      <div class="muted" id="who"></div>
+      <div class="muted"><span id="who"></span> · <span id="wipe" class="wipe"></span></div>
     </div>
     <div class="bar">
-      <div class="tabs"><button id="tMine" class="on">My list</button><button id="tCrew">Crew</button></div>
+      <div class="tabs"><button id="tMine" class="on">My list</button><button id="tCrew">Crew</button><button id="tWhere">Where to go</button><button id="tTools">Tools</button></div>
       <button class="primary hidden" id="folderBtn">Scan new screenshots</button>
       <button id="scanBtn">Scan screenshot</button>
       <button id="notifyBtn">Notifications</button>
@@ -109,6 +127,8 @@ a{color:var(--epic)}
   <div class="drop" id="drop">Drop or paste (Ctrl+V) screenshots of your bag or storage here. Full-size screenshots (Steam F12) work best.</div>
   <div id="mine"></div>
   <div id="crew" class="hidden"></div>
+  <div id="where" class="hidden"></div>
+  <div id="tools" class="hidden"></div>
 </div>
 
 <div id="modal" class="modal hidden"><div class="box" id="modalBox"></div></div>
@@ -127,6 +147,25 @@ var SETS = {
   L: [[68830,[["nightfall",1],["skydragon",1],["duchee",1]]],[84592,[["pdlaptop",1],["pitbull",1],["pride",1]]],[75460,[["stove",1],["joker",1],["refined",1]]],[77660,[["compressor",1],["tuver",1],["binoc",1]]],[79762,[["krystal",1],["polex",1],["playgirl",1]]],[82806,[["beathead",1],["tcarab",1],["drone",1]]],[77390,[["mask",1],["penarai_n",1],["emblem",1]]],[91282,[["opaline",1],["amina",1],["ampule",1]]],[87464,[["loupes",1],["synth",1],["cmulti",1]]],[77732,[["ctta",1],["pdashcam",1],["eason",1]]]]
 };
 var CRATE = {E:150000, L:500000};
+// Places where an item is known to appear (robrun.info, 15 Dec 2026). Items not listed here can turn up in any safe or cabinet.
+var PLACES = [
+  ["Grand Hotel","Sunny Beach",["pride","polex","penarai_n","amina"]],
+  ["Jewelry Stores","West: Sunny Beach · East: Downtown",["maffi","amina"]],
+  ["Electronics Stores","Sunny Beach · Downtown",["hubrid","pdlaptop"]],
+  ["Gun Shops","West: Sunny Beach · East: Downtown",["profclean","drone"]],
+  ["Equipment Stores","West: Sunny Beach · East: Downtown",["cmulti"]],
+  ["Pharmacies","Sunny Beach · Downtown",["zipit","ampule"]],
+  ["Gas Station","Downtown",["wheel","compressor"]],
+  ["Loraine Hills houses","Mansion · Luxury Cottage · Cottage No. 4 and 5",["digsoul","opaline"]],
+  ["Seasons and Reef Hotels","Sunny Beach",["redolive"]],
+  ["Strip Club","Sunny Beach",["mystic"]],
+  ["Art Gallery","Parkside",["deity"]]
+];
+var SHOP = {hubrid:"or buy it there for $48,270"};
+var LOOT_BONUS = [0,10,20,35,50], CARGO_BONUS = [0,5,10,15,25];
+function level(){ return Math.min(5,Math.max(1,+localStorage.getItem("robrun_level")||1)); }
+function cratePay(r){ return CRATE[r]*(100+CARGO_BONUS[level()-1])/100; }
+function placesOf(k){ return PLACES.filter(function(p){return p[2].indexOf(k)>=0;}).map(function(p){return p[0];}); }
 function pos(k){var i=ORDER.indexOf(k);return (-(i%8)*40)+"px "+(-Math.floor(i/8)*40)+"px";}
 function rar(k){return ORDER.indexOf(k)<29?"E":"L";}
 function money(n){return "$"+n.toLocaleString("en-US");}
@@ -140,11 +179,16 @@ var MOCK = !CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY;
 function rpc(fn, body){
   if (MOCK) {
     var db = JSON.parse(localStorage.getItem("robrun_mock") || "{}");
-    var names = Object.keys(db).filter(function(n){return n!=="_d";}).sort();
+    var names = Object.keys(db).filter(function(n){return n[0]!=="_";}).sort();
     if (fn === "get_lists") return Promise.resolve(names.map(function(n){return {name:n,items:db[n].items};}));
-    if (fn === "get_crew") return Promise.resolve({discord:!!db._d, lists:names.map(function(n){return {name:n,items:db[n].items,packed_at:db[n].p||null};})});
+    if (fn === "get_crew") return Promise.resolve({discord:!!db._d, wipe_at:db._w||null, can_restore:!!db._b, packs:db._p||[], lists:names.map(function(n){return {name:n,items:db[n].items,packed_at:db[n].p||null};})});
     if (fn === "set_discord") { db._d = body.p_url; localStorage.setItem("robrun_mock", JSON.stringify(db)); return Promise.resolve(null); }
+    var put = function(){ localStorage.setItem("robrun_mock", JSON.stringify(db)); return Promise.resolve(null); };
+    if (fn === "set_wipe") { db._w = body.p_at; return put(); }
+    if (fn === "new_wipe") { if ((db._w||null) !== body.p_old) return Promise.reject(new Error("already started")); db._b = JSON.stringify(db); names.forEach(function(n){ db[n]={items:{},p:new Date().toISOString()}; }); db._p=[]; db._w=body.p_at; return put(); }
+    if (fn === "restore_wipe") { db = JSON.parse(db._b); return put(); }
     if (fn === "change_items") {
+      if (body.p_set) { db._p = db._p||[]; if (body.p_set[0]==="-") { var ix=db._p.findIndex(function(x){return "-"+x.r+x.n===body.p_set;}); if(ix>=0) db._p.splice(ix,1); } else db._p.unshift({at:new Date().toISOString(),who:body.p_who,r:body.p_set[0],n:+body.p_set.slice(1)}); }
       for (var n in body.p_changes) { var d = db[n] = db[n] || {items:{}}; for (var k in body.p_changes[n]) { var v = (d.items[k]||0) + body.p_changes[n][k]; if (v < 0 && body.p_pack) return Promise.reject(new Error("not enough items")); if (v > 0) d.items[k] = Math.min(99, v); else delete d.items[k]; } if (body.p_pack) d.p = new Date().toISOString(); }
       localStorage.setItem("robrun_mock", JSON.stringify(db)); return Promise.resolve(null);
     }
@@ -160,10 +204,10 @@ function rpc(fn, body){
 }
 
 // ---------- State ----------
-var S = {code:localStorage.getItem("robrun_code")||"", name:localStorage.getItem("robrun_name")||"", lists:[], mine:{}, tab:"mine", saveTimer:null, pending:{}, sending:null, discord:false, packedAt:0};
+var S = {code:localStorage.getItem("robrun_code")||"", name:localStorage.getItem("robrun_name")||"", lists:[], mine:{}, tab:"mine", saveTimer:null, pending:{}, sending:null, discord:false, packedAt:0, wipeAt:null, canRestore:false, packs:[]};
 
 function useLists(d){
-  S.lists = d.lists || []; S.discord = !!d.discord;
+  S.lists = d.lists || []; S.discord = !!d.discord; S.wipeAt = d.wipe_at || null; S.canRestore = !!d.can_restore; S.packs = d.packs || [];
   var me = S.lists.filter(function(r){return r.name===S.name;})[0];
   S.mine = Object.assign({}, me && me.items || {});
   S.packedAt = Math.max(+localStorage.getItem("robrun_minus")||0, me && me.packed_at ? Date.parse(me.packed_at) : 0);
@@ -198,14 +242,14 @@ function checkReady(){ // tell about sets that became ready since last time
   });
 }
 function need(set,times){ var o={}; set[1].forEach(function(p){ o[p[0]]=p[1]*(times||1); }); return o; }
-function pack(changes, title){ // changes: {name:{item:-n}}
-  return (S.saveTimer||S.sending ? flush() : Promise.resolve()).then(function(){ return rpc("change_items",{p_code:S.code,p_changes:changes,p_pack:true}); }).then(function(){
+function pack(changes, title, id){ // changes: {name:{item:-n}}, id: "L7"
+  return (S.saveTimer||S.sending ? flush() : Promise.resolve()).then(function(){ return rpc("change_items",{p_code:S.code,p_changes:changes,p_pack:true,p_set:id,p_who:S.name}); }).then(function(){
     var back = {}; for (var n in changes) { back[n]={}; for (var k in changes[n]) back[n][k]=-changes[n][k]; }
-    toast(title+" packed. Items removed.","Undo",function(){ rpc("change_items",{p_code:S.code,p_changes:back,p_pack:true}).then(load).catch(function(e){toast("Could not undo: "+e.message);}); });
+    toast(title+" packed. Items removed.","Undo",function(){ rpc("change_items",{p_code:S.code,p_changes:back,p_pack:true,p_set:"-"+id,p_who:S.name}).then(load).catch(function(e){toast("Could not undo: "+e.message);}); });
     return load();
   }).catch(function(e){ toast(/not enough/.test(e.message) ? "Someone has already used one of these items." : "Could not save: "+e.message); load().catch(function(){}); });
 }
-function packMine(r,i,set){ var c={}, n=need(set); c[S.name]={}; for (var k in n) c[S.name][k]=-n[k]; pack(c,setName(r,i)); }
+function packMine(r,i,set){ var c={}, n=need(set); c[S.name]={}; for (var k in n) c[S.name][k]=-n[k]; pack(c,setName(r,i),r+(i+1)); }
 function packCrew(r,i,set){
   var inputs = [], err = el("div",{"class":"err"});
   var rows = set[1].map(function(p){
@@ -218,14 +262,14 @@ function packCrew(r,i,set){
       var c={}, sum={}, bad=false; inputs.forEach(function(x){ var n=parseInt(x.f.value,10)||0; if(n<0||n>x.max) bad=true; if(n){ (c[x.name]=c[x.name]||{})[x.k]=-n; } sum[x.k]=(sum[x.k]||0)+n; });
       set[1].forEach(function(p){ if(sum[p[0]]!==p[1]) bad=true; });
       if (bad) { err.textContent="The numbers must add up to what the set needs."; return; }
-      closeModal(); pack(c,setName(r,i)); }}),
+      closeModal(); pack(c,setName(r,i),r+(i+1)); }}),
     el("button",{text:"Cancel",onclick:closeModal})])]));
 }
 
 // ---------- Views ----------
 function secTitle(r){return el("h2",{text:r==="E"?"Purple · Special":"Legendary · Unique",style:"color:var(--"+(r==="E"?"epic":"leg")+")"});}
 function cratePill(r){return el("span",{"class":"pill",style:"border:1px solid var(--"+(r==="E"?"epicln":"legln")+");color:var(--"+(r==="E"?"epic":"leg")+")",text:money(CRATE[r])+" per crate"});}
-function render(){ renderMine(); renderCrew(); }
+function render(){ renderMine(); renderCrew(); renderWhere(); renderWipe(); }
 function setCard(r, i, set, mode){
   var items = set[1], have = 0;
   items.forEach(function(p){ if ((mode.count(p[0])) >= p[1]) have++; });
@@ -250,7 +294,7 @@ function renderMine(){
         row:function(k,q){
           var n = S.mine[k]||0;
           return el("div",{"class":"item"+(n>=q?" have":"")},[ico(k),
-            el("div",{"class":"name"},[NAMES[k], q>1?el("div",{"class":"need",text:"need "+q}):null]),
+            el("div",{"class":"name"},[NAMES[k], q>1?el("div",{"class":"need",text:"need "+q}):null, n<q&&placesOf(k).length?el("div",{"class":"need",text:placesOf(k).join(", ")}):null]),
             el("div",{"class":"step"},[el("button",{text:"−","aria-label":"Remove one "+NAMES[k],onclick:function(){setCount(k,n-1);}}),el("span",{text:String(n)}),el("button",{text:"+","aria-label":"Add one "+NAMES[k],onclick:function(){setCount(k,n+1);}})])
           ]);
         }
@@ -274,6 +318,7 @@ function renderCrew(){
     members.appendChild(el("div",{"class":"member"},[el("strong",{text:l.name+(l.name===S.name?" (you)":"")}),el("div",{"class":"muted",text:n+" sets ready · "+Object.keys(l.items||{}).length+" items"})]));
   });
   root.appendChild(el("div",{"class":"sec"},[el("h2",{text:"Crew ("+lists.length+")"}),el("div",{style:"height:10px"}),members]));
+  root.appendChild(moneyPanel());
   ["E","L"].forEach(function(r){
     var grid = el("div",{"class":"grid"});
     SETS[r].forEach(function(set,i){
@@ -284,14 +329,120 @@ function renderCrew(){
           var owners = lists.filter(function(l){return (l.items||{})[k]>0;});
           var tot = owners.reduce(function(a,l){return a+l.items[k];},0);
           return el("div",{"class":"item"+(tot>=q?" have":"")},[ico(k),el("div",{"class":"name"},[NAMES[k]+(q>1?" ("+tot+"/"+q+")":""),
-            el("div",{"class":"who"}, owners.length ? owners.map(function(l){return el("span",{"class":"chip"+(l.name===S.name?" me":""),text:l.name+(l.items[k]>1?" ×"+l.items[k]:"")});}) : [el("span",{"class":"need",text:"nobody has it"})])])]);
+            el("div",{"class":"who"}, owners.length ? owners.map(function(l){return el("span",{"class":"chip"+(l.name===S.name?" me":""),text:l.name+(l.items[k]>1?" ×"+l.items[k]:"")});}) : [el("span",{"class":"need",text:"nobody has it"+(placesOf(k).length?" · "+placesOf(k).join(", "):"")})])])]);
         }
       }).card);
     });
     root.appendChild(el("div",{"class":"sec"},[el("div",{"class":"sechead"},[secTitle(r), cratePill(r)]),grid]));
   });
 }
-function tab(t){S.tab=t;document.getElementById("mine").classList.toggle("hidden",t!=="mine");document.getElementById("crew").classList.toggle("hidden",t!=="crew");document.getElementById("tMine").classList.toggle("on",t==="mine");document.getElementById("tCrew").classList.toggle("on",t==="crew");}
+// What the crew can pack right now. An item that fits two sets is only used once, in the most valuable one.
+function packable(){
+  var left = {}, out = []; ORDER.forEach(function(k){ left[k]=crewCount(k); });
+  ["L","E"].forEach(function(r){ SETS[r].forEach(function(set,i){ var n=timesReady(set,function(k){return left[k];}); if(n>0){ set[1].forEach(function(p){left[p[0]]-=n*p[1];}); out.push([r,i,n]); } }); });
+  return out;
+}
+function levelPicker(){ return el("select",{"aria-label":"Notoriety level",onchange:function(e){ localStorage.setItem("robrun_level",e.target.value); render(); renderTools(); }},[1,2,3,4,5].map(function(n){ var o=el("option",{value:String(n),text:"Notoriety "+n+" (+"+CARGO_BONUS[n-1]+"%)"}); if(n===level()) o.selected=true; return o; })); }
+function moneyPanel(){
+  var now = packable(), a = now.reduce(function(t,x){return t+x[2]*cratePay(x[0]);},0), b = S.packs.reduce(function(t,x){return t+cratePay(x.r);},0), n = now.reduce(function(t,x){return t+x[2];},0);
+  var box = el("div",{"class":"panel",style:"margin-top:14px"},[el("div",{"class":"money"},[
+    el("div",{},[el("div",{"class":"muted",text:"Ready to pack: "+n+(n===1?" crate":" crates")}),el("div",{"class":"big",text:money(a)})]),
+    el("div",{},[el("div",{"class":"muted",text:"Packed this wipe: "+S.packs.length+(S.packs.length===1?" crate":" crates")}),el("div",{"class":"big",text:money(b)})]),
+    el("div",{},[el("div",{"class":"muted",style:"margin-bottom:4px",text:"Sold to the Smuggler at"}),levelPicker()])])]);
+  if (S.packs.length) box.appendChild(el("details",{style:"margin-top:12px"},[el("summary",{"class":"muted",style:"cursor:pointer",text:"Show what was packed"})].concat(S.packs.map(function(x){ return el("div",{style:"padding:5px 0",text:setName(x.r,x.n-1)+" · "+x.who+" · "+new Date(x.at).toLocaleString([], {weekday:"short",hour:"2-digit",minute:"2-digit"})}); }))));
+  return box;
+}
+
+// ---------- Where to go ----------
+function renderWhere(){
+  var root = document.getElementById("where"); root.textContent = "";
+  // For every set: what the crew lacks to pack it one more time
+  var open = [], needBy = {};
+  ["L","E"].forEach(function(r){ SETS[r].forEach(function(set,i){
+    var t = timesReady(set,crewCount)+1, miss = set[1].filter(function(p){return crewCount(p[0])<p[1]*t;}).map(function(p){return [p[0],p[1]*t-crewCount(p[0])];});
+    var o = {r:r,i:i,miss:miss,again:t>1,started:miss.length<set[1].length||miss.some(function(m){return crewCount(m[0])>0;})}; open.push(o);
+    miss.forEach(function(m){ (needBy[m[0]]=needBy[m[0]]||[]).push(o); });
+  }); });
+  // An item is worth more to find the fewer others its set still needs
+  function worth(k){ return Math.max.apply(null,[0].concat((needBy[k]||[]).map(function(o){ return CRATE[o.r]/o.miss.reduce(function(a,m){return a+m[1];},0); }))); }
+  function why(k){ return el("div",{"class":"why"},(needBy[k]||[]).map(function(o,n){ return el("span",{},[(n?" · ":""), o.miss.length===1&&o.miss[0][1]===1 ? el("b",{text:"finishes "+setName(o.r,o.i)}) : "for "+setName(o.r,o.i)]); })); }
+  function line(k){ return el("div",{"class":"item"},[ico(k),el("div",{"class":"name"},[NAMES[k]+(SHOP[k]?" ("+SHOP[k]+")":""),why(k)])]); }
+  var close = open.filter(function(o){return o.miss.length===1&&o.miss[0][1]===1&&!o.again;});
+  if (close.length) root.appendChild(el("div",{"class":"sec"},[el("h2",{text:"One item away"}),el("p",{"class":"lead muted",text:"The crew has everything else for these sets."}),el("div",{"class":"grid"},close.map(function(o){ var k=o.miss[0][0], pl=placesOf(k); return el("div",{"class":"set "+o.r},[el("div",{"class":"sethead"},[el("h3",{text:setName(o.r,o.i)}),el("div",{"class":"prog",text:money(cratePay(o.r))})]),el("div",{"class":"item"},[ico(k),el("div",{"class":"name"},[NAMES[k],el("div",{"class":"need",text:pl.length?pl.join(", "):"Can turn up in any safe or cabinet"})])])]); }))]));
+  var ranked = PLACES.map(function(p){ var ks=p[2].filter(function(k){return needBy[k];}).sort(function(a,b){return worth(b)-worth(a);}); return {p:p,ks:ks,w:ks.reduce(function(a,k){return a+worth(k);},0)}; }).filter(function(x){return x.ks.length;}).sort(function(a,b){return b.w-a.w;});
+  root.appendChild(el("div",{"class":"sec"},[el("h2",{text:"Best places right now"}),el("p",{"class":"lead muted",text:"Sorted by what the crew is missing. The first places bring you closest to the most valuable crates. Items can appear there, but it is never certain."}),
+    el("div",{"class":"grid"},ranked.map(function(x,n){ return el("div",{"class":"panel place"+(n===0?" top":"")},[el("div",{},[el("h3",{text:x.p[0]}),el("div",{"class":"muted",text:x.p[1]})])].concat(x.ks.map(line))); }))]));
+  var any = ORDER.filter(function(k){return needBy[k]&&!placesOf(k).length;}).sort(function(a,b){return worth(b)-worth(a);});
+  root.appendChild(el("div",{"class":"sec"},[el("h2",{text:"Can turn up anywhere"}),el("p",{"class":"lead muted",text:"These have no known fixed place. Look in safes and cabinets wherever you are, and don't sell them."}),el("div",{"class":"grid"},any.map(line))]));
+}
+
+// ---------- Wipe ----------
+var WEEK = 7*24*3600*1000;
+function renderWipe(){
+  var w = document.getElementById("wipe"), left = S.wipeAt ? Date.parse(S.wipeAt)-Date.now() : 0, h = Math.floor(left/3600000), txt;
+  if (!S.wipeAt) txt = "Set wipe time"; else if (left <= 0) txt = "The wipe is over. Start a new one";
+  else txt = "Wipe in "+(h>=48 ? Math.floor(h/24)+" days "+h%24+" h" : h>=1 ? h+" h "+Math.floor(left/60000)%60+" min" : Math.ceil(left/60000)+" min")+(h<24 ? ". Pack and sell now" : "");
+  w.className = "wipe"+(S.wipeAt&&h<24?" soon":""); w.textContent = "";
+  w.appendChild(el("a",{href:"#",style:S.wipeAt&&h<24?"color:inherit":"",text:txt,onclick:function(e){ e.preventDefault(); wipeDialog(); }}));
+}
+function localInput(d){ return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16); }
+function wipeDialog(){
+  var old = S.wipeAt, at = el("input",{type:"datetime-local",id:"wipeAt",value:localInput(new Date(old&&Date.parse(old)>Date.now()?Date.parse(old):Date.now()+WEEK))}), err = el("div",{"class":"err"});
+  function when(){ var d=new Date(at.value); if(isNaN(d)||d<Date.now()){ err.textContent="Choose a time in the future."; return null; } return d.toISOString(); }
+  function fail(e){ err.textContent = /already started/.test(e.message) ? "A friend has just changed this. Close and look again." : /bad time/.test(e.message) ? "Choose a time within the next month." : e.message; load().catch(function(){}); }
+  modal([el("h2",{text:"Wipe"}),
+    el("p",{"class":"muted",text:"A server is wiped 7 days after it opened, and every item is lost."}),
+    el("label",{"for":"wipeAt",text:"Your server wipes at (your local time)"}), at, err,
+    el("div",{"class":"bar"},[el("button",{"class":"primary",text:"Save time",onclick:function(){ var t=when(); if(t) rpc("set_wipe",{p_code:S.code,p_at:t}).then(function(){ closeModal(); toast("Wipe time saved"); return load(); }).catch(fail); }}),el("button",{text:"Close",onclick:closeModal})]),
+    el("h3",{style:"margin-top:22px",text:"New wipe"}),
+    el("p",{"class":"muted",text:"Empties the lists of everyone in the crew, and the list of packed crates. A copy is kept, so it can be undone."}),
+    el("div",{"class":"bar"},[el("button",{text:"Start new wipe…",onclick:function(){ confirmWipe(old); }}),
+      S.canRestore?el("button",{text:"Bring back lists from before the last wipe",onclick:function(){ rpc("restore_wipe",{p_code:S.code}).then(function(){ closeModal(); toast("The old lists are back"); return load(); }).catch(fail); }}):null])]);
+}
+function confirmWipe(old){
+  var n = S.lists.reduce(function(a,l){ for (var k in l.items||{}) a+=l.items[k]; return a; },0), at = el("input",{type:"datetime-local",id:"newWipeAt",value:localInput(new Date(Date.now()+WEEK))}), err = el("div",{"class":"err"});
+  modal([el("h2",{text:"Empty all lists?"}),el("p",{text:n+(n===1?" item":" items")+" from "+S.lists.length+(S.lists.length===1?" member":" members")+" will be removed."}),
+    el("label",{"for":"newWipeAt",text:"The new server wipes at (your local time)"}), at, err,
+    el("div",{"class":"bar"},[el("button",{"class":"primary",text:"Empty all lists",onclick:function(){
+      var d=new Date(at.value); if(isNaN(d)||d<Date.now()){ err.textContent="Choose a time in the future."; return; }
+      (S.saveTimer||S.sending?flush():Promise.resolve()).then(function(){ return rpc("new_wipe",{p_code:S.code,p_who:S.name,p_old:old,p_at:d.toISOString()}); }).then(function(){ closeModal(); toast("New wipe started. All lists are empty.","Undo",function(){ rpc("restore_wipe",{p_code:S.code}).then(load).catch(function(e){toast("Could not undo: "+e.message);}); }); return load(); })
+        .catch(function(e){ err.textContent=/already started/.test(e.message)?"A friend has already started the new wipe.":e.message; load().catch(function(){}); }); }}),
+      el("button",{text:"Cancel",onclick:closeModal})])]);
+}
+
+// ---------- Tools ----------
+// [building, protection without fuses, fuse slots]
+var BUILDINGS = [["Trailer",5,9],["Small House",15,27],["Car Garage",4,6],["Large Car Garage",6,12],["Warehouse",10,15],["Workshop",5,9],["Grow Room",5,9],["Chemical Laboratory",3,6],["Mesh Fence",2,3],["Metal Fence",5,6],["Concrete Fence",10,9]];
+var BARTER = [["Drill","1 full Action Camera + 2 full USB Hacking Tools + $50,000"],["Glass Cutter","3 full Code Tablets"],["ID Card (police armory)","20 Evidence"],["ID Card (bank gold vault)","1 full Deposit Box Keys"],["Epic Decoder","3 uncommon Decoders + $10,000"],["Epic Decoder","1 full Action Camera"],["Lieutenant's Badge","15 Sergeant's Badges"],["Better Electronic Fuse","1 Electronic Fuse + $250,000"]];
+var RAID = {b:0,f:[0,0,0,0],bunker:false,d:[0,0,0]};
+function renderTools(){
+  var root = document.getElementById("tools"); root.textContent = "";
+  var out = el("div",{style:"margin-top:14px","aria-live":"polite"});
+  function num(id,label,arr,i){ return [el("label",{"for":id,text:label}),el("input",{id:id,type:"number",min:"0",max:"99",value:String(arr[i]),oninput:function(e){ arr[i]=Math.max(0,Math.min(99,parseInt(e.target.value,10)||0)); calc(); }})]; }
+  function clock(n){ var s=n*12; return Math.floor(s/60)+":"+("0"+s%60).slice(-2); }
+  function calc(){
+    var B=BUILDINGS[RAID.b], used=RAID.f.reduce(function(a,b){return a+b;},0), total=B[1]+RAID.f[0]+3*RAID.f[1]+5*RAID.f[2]+20*RAID.f[3]+(RAID.bunker?3:0), left=Math.max(0,total-RAID.d[0]-3*RAID.d[1]-5*RAID.d[2]);
+    out.textContent="";
+    if (used>B[2]) { out.appendChild(el("div",{"class":"err",text:B[0]+" only has "+B[2]+" fuse slots."})); return; }
+    out.appendChild(el("div",{"class":"muted",text:"Protection "+total+" · "+used+" of "+B[2]+" slots used"}));
+    out.appendChild(el("div",{"class":"big",text:left?left+" protection left":"You have enough decoders"}));
+    if (left) out.appendChild(el("table",{},[el("tr",{},["Bring one of these","Extra","Time"].map(function(t){return el("th",{text:t});}))].concat([["Uncommon decoders",1],["Epic decoders",3],["Legendary decoders",5]].map(function(x){ var n=Math.ceil(left/x[1]); return el("tr",{},[el("td",{text:x[0]}),el("td",{text:String(n)}),el("td",{text:clock(n)+" min"})]); }))));
+  }
+  var sel = el("select",{id:"rB",onchange:function(e){ RAID.b=+e.target.value; calc(); }},BUILDINGS.map(function(b,i){ var o=el("option",{value:String(i),text:b[0]}); if(i===RAID.b) o.selected=true; return o; }));
+  var bunker = el("input",{id:"rK",type:"checkbox",style:"width:20px;height:20px",onchange:function(e){ RAID.bunker=e.target.checked; calc(); }}); bunker.checked=RAID.bunker;
+  var raid = el("div",{"class":"panel"},[el("h3",{text:"Raid calculator"}),el("div",{"class":"muted",text:"How many decoders it takes to break into a building. Also shows how safe your own base is."}),
+    el("label",{"for":"rB",text:"Building"}),sel,
+    el("div",{"class":"cols",style:"grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:0 26px"},[
+      el("div",{},[el("div",{"class":"calc"},[].concat(num("f0","Uncommon fuses (+1)",RAID.f,0),num("f1","Epic fuses (+3)",RAID.f,1),num("f2","Legendary fuses (+5)",RAID.f,2),num("f3","Exotic fuses (+20)",RAID.f,3),[el("label",{"for":"rK",text:"Next to a Bunker (+3)"}),bunker]))]),
+      el("div",{},[el("div",{"class":"calc"},[].concat(num("d0","My uncommon decoders (1)",RAID.d,0),num("d1","My epic decoders (3)",RAID.d,1),num("d2","My legendary decoders (5)",RAID.d,2)))])]),out]);
+  calc();
+  var barter = el("div",{"class":"panel"},[el("h3",{text:"Barter"}),el("div",{"class":"muted",text:"Trades behind the suspicious doors."}),el("table",{},[el("tr",{},[el("th",{text:"You get"}),el("th",{text:"You give"})])].concat(BARTER.map(function(b){return el("tr",{},[el("td",{text:b[0]}),el("td",{text:b[1]})]);})))]);
+  var noto = el("div",{"class":"panel"},[el("h3",{text:"What a crate pays"}),el("div",{"class":"muted",text:"Solo in Mixed mode starts at Notoriety 5, a party of two at 2."}),el("table",{},[el("tr",{},["Notoriety","Loot bonus","Purple crate","Legendary crate"].map(function(t){return el("th",{text:t});}))].concat([1,2,3,4,5].map(function(n){ var m=(100+CARGO_BONUS[n-1])/100; return el("tr",{},[el("td",{text:String(n)}),el("td",{text:"+"+LOOT_BONUS[n-1]+"%"}),el("td",{text:money(CRATE.E*m)}),el("td",{text:money(CRATE.L*m)})]); })))]);
+  root.appendChild(el("div",{"class":"sec cols"},[raid,el("div",{style:"display:grid;gap:14px"},[barter,noto])]));
+  root.appendChild(el("p",{"class":"muted"},["Numbers and item places are from ",el("a",{href:"https://robrun.info/en/",target:"_blank",rel:"noopener",text:"robrun.info"}),", checked 15 December 2026. The game changes often. That site also has a full map and all items."]));
+}
+var TABS = {mine:"tMine",crew:"tCrew",where:"tWhere",tools:"tTools"};
+function tab(t){ S.tab=t; for (var k in TABS) { document.getElementById(k).classList.toggle("hidden",k!==t); document.getElementById(TABS[k]).classList.toggle("on",k===t); } document.getElementById("drop").classList.toggle("hidden",t==="where"||t==="tools"); }
 
 // ---------- Scanning ----------
 // Everything is recognised in a background worker (scan.js), on this PC.
@@ -487,6 +638,9 @@ document.getElementById("notifyBtn").onclick = notifyDialog;
 document.getElementById("logout").onclick = function(){ showLogin(""); };
 document.getElementById("tMine").onclick = function(){ tab("mine"); };
 document.getElementById("tCrew").onclick = function(){ tab("crew"); };
+document.getElementById("tWhere").onclick = function(){ tab("where"); };
+document.getElementById("tTools").onclick = function(){ tab("tools"); };
+renderTools();
 document.getElementById("scanBtn").onclick = function(){ document.getElementById("file").click(); };
 document.getElementById("file").onchange = function(){ scanFiles(this.files); this.value = ""; };
 var drop = document.getElementById("drop");
