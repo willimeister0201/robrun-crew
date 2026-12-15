@@ -213,7 +213,9 @@
     return { side: side, x: X, y: Y, items: out, hidden: hidden };
   }
   // A small picture of the item in numbers. Two pictures of the same item are almost equal, whatever the screen size.
-  var SIG = 9;
+  var SIG = 9, SAME = 0.86;
+  // Money and ammunition are never on the sell list
+  var LEAVE = ["1x1:2322322322322323332322322323322333332333439a99a9444232332232332765997ab9bba9a8343332443876ba8ecbcb98877754544548989a8887864ba87656653434547769a9776664a97654242342343555776776776443453454454342454aa9998999565aa9aaabba352353786676676565676676676","1x1:232232232232232232232232232332332332232333776776332232232232232554876ab9bca998343332333665db9ecacb8aa97763434547779a9998a86cba6643323425659999a9787665554342343342342555999776454343353453454342565888887aba675aa9aa9aaa352464675564565575675676676","1x1:232232232232232232232232232232232232232232454554232232332232332232454abaccbaa9343332333343665998aa8bba998343343555888aaaaa99987773432435559989a89985555553423423423424546656763433423433433433423424549999985649989989a9343343454887787565776787787","1x1:222222323223222223222222222333333333222433333333333333333333333332533543333333333333333333332543543333333333333333333332653765333333333333333322332543654333333333333332654654432653665333333333333332432543655a99999aaa333333333333333555777777777","1x1:222222222222222222222222322333333333333333333333333333333333333333332333333333333333333333333532543333333333333333332543632653333333333333333433753531643333333333333333333333332333333333333333333333333333333665999988333333333333333333555777777","1x1:333333333322332232232333333333333333333333322333333333333333333332432533543333333333333333432642642753333333333333333542864864864333333333333443642863853763333333333543532532752643543444444333333333333333666aaaaa9888333333333333333555776777666","1x1:332332332322322223232322332333333333333333333322333333333333333322432533543333333333333333332643643753333333333333333433863964864333333333333433542863863863333333333533642532752642642433333333333333333333544999a99bbb333333333333333554777777766"];
   function signature(im, x, y, w, h, p) {
     var u = p / 62, t = crop(im, x + 5 * u, y + 5 * u, w * p - 10 * u, h * p - 10 * u, SIG * 3, SIG * 3), o = [];
     for (var j = 0; j < SIG; j++) for (var i = 0; i < SIG; i++) for (var c = 0; c < 3; c++) { var s = 0; for (var b = 0; b < 3; b++) for (var a = 0; a < 3; a++) s += t.d[((j * 3 + b) * SIG * 3 + i * 3 + a) * 3 + c]; o.push(Math.min(15, Math.round(s / 9 / 16)).toString(16)); }
@@ -322,6 +324,18 @@
     if (!p) return out;
     out.p = p; out.others = []; out.hidden = 0; out.full = {};
     var green = blobs(m.G, W, H, minW, minH), tips = tooltips(im, bl.concat(green), p), all = ["box", "bag"].map(function (s) { return out.desk && s === "box" ? null : findAll(im, s, bl.concat(green), tips, p); });
+    function looks(g) {
+      // What every square looks like (5x5 colours), used to line up two screenshots of the same storage
+      var cells = {}, u = p / CELL, top = 0.174 * H, bot = 0.815 * H;
+      for (var c = g.c0; c < g.c1; c++) for (var r = -14; r < 14; r++) {
+        var y = g.y + r * p; if (y < top || y + p > bot) continue;
+        var t = crop(im, g.x + c * p + 8 * u, y + 8 * u, 60 * u, 60 * u, 5, 5), t2 = crop(im, g.x + c * p + 8 * u, y + 8 * u, 60 * u, 60 * u, 20, 20), v = [], lo = 999, hi = 0;
+        for (var j = 0; j < 5; j++) for (var i = 0; i < 5; i++) for (var ch = 0; ch < 3; ch++) { var s = 0; for (var q = 0; q < 16; q++) s += t2.d[((j * 4 + (q >> 2)) * 20 + i * 4 + (q & 3)) * 3 + ch]; v.push(Math.round(s / 16)); }
+        for (j = 0; j < 400; j++) { var lum = t2.d[j * 3] + t2.d[j * 3 + 1] + t2.d[j * 3 + 2]; if (lum < lo) lo = lum; if (lum > hi) hi = lum; }
+        cells[c + "," + r] = { v: v, e: hi - lo < 130 ? 1 : 0 };
+      }
+      return cells;
+    }
     findGrids(bl, p).forEach(function (g) {
       var side = g.x + g.c0 * p > 0.5 * W ? "bag" : "box"; if (out.desk && side === "box") return;
       var its = findItems(im, g, p), at = {}, cand = []; its.forEach(function (i) { at[i.c + "," + i.r] = i; });
@@ -338,15 +352,7 @@
         if (cl.some(function (id) { return used[id]; }) || out.items.some(function (o) { return Math.min(k.rect[0] + k.rect[2], o.rect[0] + o.rect[2]) - Math.max(k.rect[0], o.rect[0]) > 0.4 * p && Math.min(k.rect[1] + k.rect[3], o.rect[1] + o.rect[3]) - Math.max(k.rect[1], o.rect[1]) > 0.4 * p; })) return; cl.forEach(function (id) { used[id] = 1; });
         out.items.push({ tint: k.tint, key: k.key, count: k.count, score: k.score, margin: k.margin, grid: gi, c: k.c, r: k.r, w: k.w, h: k.h, rect: k.rect });
       });
-      // What every square looks like (5x5 colours), used to line up two screenshots of the same storage
-      var cells = {}, u = p / CELL, top = 0.174 * H, bot = 0.815 * H;
-      for (var c = g.c0; c < g.c1; c++) for (var r = -14; r < 14; r++) {
-        var y = g.y + r * p; if (y < top || y + p > bot) continue;
-        var t = crop(im, g.x + c * p + 8 * u, y + 8 * u, 60 * u, 60 * u, 5, 5), t2 = crop(im, g.x + c * p + 8 * u, y + 8 * u, 60 * u, 60 * u, 20, 20), v = [], lo = 999, hi = 0;
-        for (var j = 0; j < 5; j++) for (var i = 0; i < 5; i++) for (var ch = 0; ch < 3; ch++) { var s = 0; for (var q = 0; q < 16; q++) s += t2.d[((j * 4 + (q >> 2)) * 20 + i * 4 + (q & 3)) * 3 + ch]; v.push(Math.round(s / 16)); }
-        for (j = 0; j < 400; j++) { var lum = t2.d[j * 3] + t2.d[j * 3 + 1] + t2.d[j * 3 + 2]; if (lum < lo) lo = lum; if (lum > hi) hi = lum; }
-        cells[c + "," + r] = { v: v, e: hi - lo < 130 ? 1 : 0 };
-      }
+      var cells = looks(g);
       out.grids.push({ side: side, x: g.x / p, y: g.y / p, cells: cells });
     });
     all.forEach(function (g) {
@@ -355,11 +361,13 @@
         var x = i.x, y = i.y, w = i.w * p, h = i.h * p, u = p / CELL;
         if (out.items.some(function (k) { var R = k.rect; return Math.min(x + w, R[0] + R[2]) - Math.max(x, R[0]) > 0.3 * p && Math.min(y + h, R[1] + R[3]) - Math.max(y, R[1]) > 0.3 * p; })) return;
         var cls = classOf(medians(im, x + 2 * u, x + 6 * u, y + h - 9 * u, y + h - 4 * u)), roi = crop(im, x + u, y + u, w - 2 * u, h - 2 * u, i.w * CELL - 2, i.h * CELL - 2), r = cls && i.w <= 2 && i.h <= 2 ? me.identify(roi, cls, i.w, i.h) : null;
+        for (var gi = 0, c, q; gi < out.grids.length; gi++) { var G = out.grids[gi]; c = x / p - G.x; q = y / p - G.y; if (G.side === g.side && Math.abs(c - Math.round(c)) < 0.12 && Math.abs(q - Math.round(q)) < 0.12) break; }
+        if (gi === out.grids.length) { out.grids.push({ side: g.side, x: g.x / p, y: g.y / p, cells: looks({ x: g.x, y: g.y, c0: 0, c1: 6 }) }); c = i.c; q = i.r; }
+        c = Math.round(c); q = Math.round(q);
         if (r && r.score >= MIN_SCORE && r.margin >= MIN_MARGIN && r.tint <= MAX_TINT) { // a collectible the first look missed
-          for (var gi = 0; gi < out.grids.length; gi++) { var G = out.grids[gi], c = x / p - G.x, q = y / p - G.y; if (G.side === g.side && Math.abs(c - Math.round(c)) < 0.12 && Math.abs(q - Math.round(q)) < 0.12) break; }
-          if (gi < out.grids.length) { out.items.push({ tint: r.tint, key: r.key, count: readCount(roi), score: Math.round(r.score * 100) / 100, margin: Math.round(r.margin * 100) / 100, grid: gi, c: Math.round(c), r: Math.round(q), w: i.w, h: i.h, rect: [Math.round(x), Math.round(y), Math.round(w), Math.round(h)] }); return; }
+          out.items.push({ tint: r.tint, key: r.key, count: readCount(roi), score: Math.round(r.score * 100) / 100, margin: Math.round(r.margin * 100) / 100, grid: gi, c: c, r: q, w: i.w, h: i.h, rect: [Math.round(x), Math.round(y), Math.round(w), Math.round(h)] }); return;
         }
-        out.others.push({ side: g.side, c: i.c, r: i.r, w: i.w, h: i.h, cls: cls, count: readCount(roi), rect: [Math.round(x), Math.round(y), Math.round(w), Math.round(h)], sig: signature(im, x, y, i.w, i.h, p), near: r && r.score >= 0.64 && r.tint <= 0.13 ? r.key : null, score: r ? Math.round(r.score * 100) / 100 : 0 });
+        out.others.push({ side: g.side, grid: gi, c: c, r: q, w: i.w, h: i.h, cls: cls, count: readCount(roi), rect: [Math.round(x), Math.round(y), Math.round(w), Math.round(h)], sig: signature(im, x, y, i.w, i.h, p), near: r && r.score >= 0.64 && r.tint <= 0.13 ? r.key : null, score: r ? Math.round(r.score * 100) / 100 : 0 });
       });
     });
     return out;
@@ -385,7 +393,11 @@
   }
   // shots: results of analyze(), oldest first. Returns {counts:{key:n}, boxes, repeats}
   function combine(shots) {
-    var boxes = [], bag = null, repeats = 0;
+    var boxes = [], bag = null, repeats = 0, kinds = [];
+    function kindOf(o) { // the same item on several pictures gets the same name: ?0, ?1 ...
+      for (var i = 0; i < kinds.length; i++) if (alike(kinds[i].sig, o.sig) > SAME) { if (o.near) kinds[i].near = o.near; return "?" + i; }
+      kinds.push(o); return "?" + (kinds.length - 1);
+    }
     // Put one grid into a storage we already know (or an empty one). hit = how it lines up with an earlier picture of it.
     function merge(B, g, its, hit) {
       var off = hit ? { c: hit.v.c + hit.l.dc, r: hit.v.r - hit.l.k } : { c: 0, r: 0 };
@@ -393,7 +405,7 @@
         var q = id.split(","), it = B.items[id], empty = true, taken = false, again = false;
         for (var a = 0; a < it.w; a++) for (var b = 0; b < it.h; b++) { var cell = g.cells[(+q[0] + a - off.c) + "," + (+q[1] + b - off.r)]; if (!cell || !cell.e) empty = false; }
         its.forEach(function (i) { var c = i.c + off.c, r = i.r + off.r; if (c < +q[0] + it.w && +q[0] < c + i.w && r < +q[1] + it.h && +q[1] < r + i.h) { taken = true; if (i.key === it.key) again = true; } });
-        if (again) repeats++;
+        if (again && it.key[0] !== "?") repeats++;
         if (empty || taken) delete B.items[id]; // the newest picture decides, but something hidden behind the mouse or a tooltip stays
       });
       its.forEach(function (i) { B.items[(i.c + off.c) + "," + (i.r + off.r)] = { key: i.key, w: i.w, h: i.h, count: i.count }; });
@@ -403,7 +415,7 @@
     shots.forEach(function (s) {
       var bags = [];
       s.grids.forEach(function (g, gi) {
-        var its = s.items.filter(function (i) { return i.grid === gi; }), bagNow = g.side === "bag", hit = match(bagNow ? bag || [] : boxes, g), B = hit ? hit.B : { views: [], items: {} };
+        var its = s.items.concat((s.others || []).map(function (o) { return { key: kindOf(o), grid: o.grid, c: o.c, r: o.r, w: o.w, h: o.h, count: o.count }; })).filter(function (i) { return i.grid === gi; }), bagNow = g.side === "bag", hit = match(bagNow ? bag || [] : boxes, g), B = hit ? hit.B : { views: [], items: {} };
         merge(B, g, its, hit);
         if (bagNow) bags.push(B); else if (!hit) boxes.push(B);
       });
@@ -412,22 +424,29 @@
     var counts = {}; function add(k, n) { counts[k] = Math.min(99, (counts[k] || 0) + n); }
     boxes.forEach(function (B) { for (var id in B.items) add(B.items[id].key, B.items[id].count); });
     (bag || []).forEach(function (B) { for (var id in B.items) add(B.items[id].key, B.items[id].count); });
-    return { counts: counts, boxes: boxes.length, repeats: repeats };
+    var others = []; kinds.forEach(function (o, i) { var n = counts["?" + i]; delete counts["?" + i]; if (n && !LEAVE.some(function (q) { return alike(q, o.sig) > 0.82; })) others.push({ s: o.sig, n: n, i: o.img || "", c: o.cls || "", k: o.near || "" }); });
+    return { counts: counts, others: others, boxes: boxes.length, repeats: repeats };
   }
 
-  root.RobRun = { Scanner: Scanner, combine: combine, lineUp: lineUp, alike: alike, _all: findAll, _sig: signature, _tips: tooltips, _glyphs: glyphs, _count: readCount, _corr: corr, _digits: DIGITS, _crop: crop };
+  root.RobRun = { Scanner: Scanner, combine: combine, lineUp: lineUp, alike: alike, SAME: SAME, _all: findAll, _sig: signature, _tips: tooltips, _glyphs: glyphs, _count: readCount, _corr: corr, _digits: DIGITS, _crop: crop };
   if (typeof module !== "undefined") module.exports = root.RobRun;
 
   // ---------- Worker ----------
   if (typeof importScripts === "function") {
     var ready = null;
     var pixels = function (bmp, maxH) { var f = Math.min(1, maxH / bmp.height), w = Math.round(bmp.width * f), h = Math.round(bmp.height * f), c = new OffscreenCanvas(w, h), g = c.getContext("2d", { willReadFrequently: true }); g.imageSmoothingQuality = "high"; g.drawImage(bmp, 0, 0, w, h); bmp.close(); return g.getImageData(0, 0, w, h); };
+    // A small JPEG of every item that is not a collectible, for the sell list
+    var photos = function (im, r) {
+      if (!r.others.length) return r; var all = new OffscreenCanvas(im.width, im.height); all.getContext("2d").putImageData(im, 0, 0);
+      return Promise.all(r.others.map(function (o) { var R = o.rect, f = 64 / r.p, c = new OffscreenCanvas(Math.round((R[2] - 3) * f), Math.round((R[3] - 3) * f)), g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(all, R[0] + 1, R[1] + 1, R[2] - 3, R[3] - 3, 0, 0, c.width, c.height);
+        return c.convertToBlob({ type: "image/jpeg", quality: 0.8 }).then(function (b) { return b.arrayBuffer(); }).then(function (a) { o.img = "data:image/jpeg;base64," + btoa(String.fromCharCode.apply(null, new Uint8Array(a))); }); })).then(function () { return r; });
+    };
     var tick = 0;
     root.onmessage = function (e) {
       var q = e.data;
       if (q.tick !== undefined) { clearInterval(tick); if (q.tick) tick = setInterval(function () { root.postMessage({ tick: 1 }); }, q.tick); return; } // timers in a worker keep running while you play
       ready = ready || fetch("icons.png").then(function (r) { if (!r.ok) throw new Error("icons.png missing"); return r.blob(); }).then(createImageBitmap).then(function (b) { return new Scanner(pixels(b, 4096)); });
-      ready.then(function (sc) { return createImageBitmap(q.file).then(function (b) { return sc.analyze(pixels(b, 1440)); }); })
+      ready.then(function (sc) { return createImageBitmap(q.file).then(function (b) { var im = pixels(b, 1440); return photos(im, sc.analyze(im)); }); })
         .then(function (r) { root.postMessage({ id: q.id, result: r }); }, function (x) { root.postMessage({ id: q.id, error: x && x.message || String(x) }); });
     };
   }
