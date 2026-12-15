@@ -296,6 +296,7 @@ function setCard(r, i, set, mode){
 function renderMine(){
   var root = document.getElementById("mine"); root.textContent = "";
   var total = 0;
+  if (itemTotal({items:S.mine})) root.appendChild(el("div",{"class":"bar",style:"margin-top:18px"},[el("button",{text:"Remove all my items",onclick:function(){ removeAll([S.name]); }})]));
   ["E","L"].forEach(function(r){
     var grid = el("div",{"class":"grid"}), doneN = 0;
     SETS[r].forEach(function(set,i){
@@ -328,7 +329,7 @@ function renderCrew(){
     var n=0; ["E","L"].forEach(function(r){SETS[r].forEach(function(set){ if(set[1].every(function(p){return (l.items[p[0]]||0)>=p[1];})) n++; });});
     members.appendChild(el("div",{"class":"member"},[el("strong",{text:l.name+(l.name===S.name?" (you)":"")}),el("div",{"class":"muted",text:n+" sets ready · "+Object.keys(l.items||{}).length+" items"})]));
   });
-  root.appendChild(el("div",{"class":"sec"},[el("h2",{text:"Crew ("+lists.length+")"}),el("div",{style:"height:10px"}),members]));
+  root.appendChild(el("div",{"class":"sec"},[el("div",{"class":"sechead"},[el("h2",{text:"Crew ("+lists.length+")"}),lists.some(itemTotal)?el("button",{"class":"rowbtn",text:"Remove all items…",onclick:removeAllDialog}):null]),el("div",{style:"height:10px"}),members]));
   root.appendChild(moneyPanel());
   ["E","L"].forEach(function(r){
     var grid = el("div",{"class":"grid"});
@@ -551,6 +552,25 @@ function scanFiles(files, after){
   files.reduce(function(p,f,idx){ return p.then(function(){ var m=document.getElementById("scanMsg"); if (m) m.textContent="Looking at screenshot "+(idx+1)+" of "+files.length+"…"; return analyzeFile(f); }).then(function(r){ shots.push(r); }); }, Promise.resolve())
     .then(function(){ if (after) after(); var c=RobRun.combine(shots); showFound(c.counts, c.repeats, shots.some(function(s){return s.desk;})); })
     .catch(function(e){ modal([el("h2",{text:"Scan failed"}),el("p",{text:e.message}),el("button",{text:"Close",onclick:closeModal})]); });
+}
+// Everything was sold in the game: empty the lists of these members. Wipe, packed crates and money stay as they are.
+function itemTotal(l){ var n=0; for (var k in l.items||{}) n+=l.items[k]; return n; }
+function removeAll(names){
+  return (S.saveTimer||S.sending ? flush() : load()).then(function(){
+    var off={}, back={}, n=0;
+    S.lists.forEach(function(l){ if (names.indexOf(l.name)<0 || !itemTotal(l)) return; off[l.name]={}; back[l.name]={}; for (var k in l.items) { off[l.name][k]=-l.items[k]; back[l.name][k]=l.items[k]; n+=l.items[k]; } });
+    if (!n) { toast("There is nothing to remove"); return; }
+    return rpc("change_items",{p_code:S.code,p_changes:off,p_pack:true}).then(function(){
+      toast(n+(n===1?" item":" items")+" removed","Undo",function(){ rpc("change_items",{p_code:S.code,p_changes:back,p_pack:true}).then(load).catch(function(e){toast("Could not undo: "+e.message);}); });
+      return load();
+    });
+  }).catch(function(e){ toast(/not enough/.test(e.message) ? "A list was changed just now. Try again." : "Could not remove: "+e.message); load().catch(function(){}); });
+}
+function removeAllDialog(){
+  var rows = S.lists.filter(itemTotal).map(function(l){ var cb=el("input",{type:"checkbox"}); cb.checked=true; return {name:l.name,cb:cb,row:el("label",{"class":"found",style:"margin:0;font-size:inherit;color:inherit;cursor:pointer"},[cb,el("div",{style:"flex:1",text:l.name+(l.name===S.name?" (you)":"")}),el("span",{"class":"muted",text:itemTotal(l)+(itemTotal(l)===1?" item":" items")})])}; });
+  modal([el("h2",{text:"Everything sold?"}),el("p",{"class":"muted",text:"Removes all items from the lists you tick. Nothing else changes, and you can undo it right after."})].concat(rows.map(function(r){return r.row;}),[el("div",{"class":"bar",style:"margin-top:16px"},[
+    el("button",{"class":"primary",text:"Remove all items",onclick:function(){ var n=rows.filter(function(r){return r.cb.checked;}).map(function(r){return r.name;}); closeModal(); if (n.length) removeAll(n); }}),
+    el("button",{text:"Cancel",onclick:closeModal})])]));
 }
 function showFound(found, repeats, desk){
   var keys = Object.keys(found).sort(function(a,b){return ORDER.indexOf(a)-ORDER.indexOf(b);});
