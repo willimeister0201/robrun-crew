@@ -164,6 +164,8 @@ function save(){
 function setCount(k,n){S.mine[k]=Math.max(0,Math.min(99,n));render();save();}
 
 // ---------- Views ----------
+function secTitle(r){return el("h2",{text:r==="E"?"Purple · Special":"Legendary · Unique",style:"color:var(--"+(r==="E"?"epic":"leg")+")"});}
+function cratePill(r){return el("span",{"class":"pill",style:"border:1px solid var(--"+(r==="E"?"epicln":"legln")+");color:var(--"+(r==="E"?"epic":"leg")+")",text:money(CRATE[r])+" per crate"});}
 function render(){ renderMine(); renderCrew(); }
 function setCard(r, i, set, mode){
   var items = set[1], have = 0;
@@ -173,7 +175,7 @@ function setCard(r, i, set, mode){
     el("div",{"class":"sethead"},[el("h3",{text:"#"+(i+1)}), el("div",{"class":"prog",text: done ? (mode.doneText||"Complete!") : have+"/"+items.length+" items"})])
   ]);
   items.forEach(function(p){ card.appendChild(mode.row(p[0],p[1])); });
-  card.appendChild(el("div",{"class":"prog",text:"Sold separately "+money(set[0])+" · crate "+money(CRATE[r])}));
+  card.appendChild(el("div",{"class":"prog",text:"Sold separately "+money(set[0])}));
   return {card:card,done:done};
 }
 function renderMine(){
@@ -197,7 +199,7 @@ function renderMine(){
     });
     total += doneN;
     root.appendChild(el("div",{"class":"sec"},[
-      el("div",{"class":"sechead"},[el("h2",{text:r==="E"?"Purple · Special":"Legendary · Unique",style:"color:var(--"+(r==="E"?"epic":"leg")+")"}),
+      el("div",{"class":"sechead"},[secTitle(r), cratePill(r),
         el("span",{"class":"pill",style:"background:var(--"+(r==="E"?"epicbg":"legbg")+")",text:doneN+"/10 sets complete"})]), grid]));
   });
   if ((S.mine.deity||0) === 1) root.appendChild(el("p",{"class":"muted",text:"Tip: Deity Statue is used in purple #5 and #8. You need 2 to finish both."}));
@@ -225,7 +227,7 @@ function renderCrew(){
         }
       }).card);
     });
-    root.appendChild(el("div",{"class":"sec"},[el("div",{"class":"sechead"},[el("h2",{text:r==="E"?"Purple · Special":"Legendary · Unique",style:"color:var(--"+(r==="E"?"epic":"leg")+")"})]),grid]));
+    root.appendChild(el("div",{"class":"sec"},[el("div",{"class":"sechead"},[secTitle(r), cratePill(r)]),grid]));
   });
 }
 function tab(t){S.tab=t;document.getElementById("mine").classList.toggle("hidden",t!=="mine");document.getElementById("crew").classList.toggle("hidden",t!=="crew");document.getElementById("tMine").classList.toggle("on",t==="mine");document.getElementById("tCrew").classList.toggle("on",t==="crew");}
