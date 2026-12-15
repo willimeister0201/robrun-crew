@@ -39,7 +39,6 @@ header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:s
 .sethead h3{font-size:18px;color:var(--epic)}
 .set.L .sethead h3{color:var(--leg)}
 .prog{font-size:12px;color:var(--muted)}
-.set.done .prog{color:var(--ok);font-weight:600}
 .item{display:flex;align-items:center;gap:10px}
 .ico{width:40px;height:40px;flex:none;border-radius:8px;border:1px solid var(--epicln);background:#1c1c1e url(icons.png) no-repeat;background-size:320px 320px}
 .L .ico,.ico.L{border-color:var(--legln)}
@@ -60,6 +59,16 @@ header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:s
 .modal .box{max-width:560px;max-height:90vh;overflow:auto}
 .found{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
 .found input[type=checkbox]{width:20px;height:20px;flex:none}
+.ready{font-size:12px;font-weight:700;color:#0e2a18;background:var(--ok);border-radius:999px;padding:3px 9px}
+.set .pack{margin-top:auto;background:var(--ok);color:#0e2a18;font-weight:600;padding:8px 12px}
+.set .pack:hover{filter:brightness(1.1);background:var(--ok)}
+.toast button{margin-left:12px;padding:5px 12px;background:var(--epic);color:#1a1030;font-weight:600}
+a{color:var(--epic)}
+.give{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:4px}
+.give label{display:flex;align-items:center;gap:6px;margin:0}
+.give input{width:60px;padding:5px 8px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted);margin-right:6px}
+.dot.on{background:var(--ok)}
 .hidden{display:none!important}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#2d2840;padding:10px 16px;border-radius:10px;z-index:20}
 </style>
@@ -91,6 +100,7 @@ header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:s
       <div class="tabs"><button id="tMine" class="on">My list</button><button id="tCrew">Crew</button></div>
       <button class="primary hidden" id="folderBtn">Scan new screenshots</button>
       <button id="scanBtn">Scan screenshot</button>
+      <button id="notifyBtn">Notifications</button>
       <button id="logout">Switch user</button>
     </div>
   </header>
@@ -105,7 +115,7 @@ header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:s
 <div id="toast" class="toast hidden"></div>
 
 <script src="config.js"></script>
-<script src="scan.js"></script>
+<script src="scan.js?v=2"></script>
 <script>
 "use strict";
 // ---------- Data ----------
@@ -122,7 +132,7 @@ function rar(k){return ORDER.indexOf(k)<29?"E":"L";}
 function money(n){return "$"+n.toLocaleString("en-US");}
 function el(tag,attrs,kids){var e=document.createElement(tag);for(var a in attrs||{}){if(a==="text")e.textContent=attrs[a];else if(a==="style")e.style.cssText=attrs[a];else if(a.slice(0,2)==="on")e.addEventListener(a.slice(2),attrs[a]);else e.setAttribute(a,attrs[a]);}(kids||[]).forEach(function(k){if(k)e.appendChild(typeof k==="string"?document.createTextNode(k):k);});return e;}
 function ico(k){return el("div",{"class":"ico "+rar(k),style:"background-position:"+pos(k),role:"img","aria-label":NAMES[k]});}
-function toast(msg){var t=document.getElementById("toast");t.textContent=msg;t.classList.remove("hidden");clearTimeout(toast.t);toast.t=setTimeout(function(){t.classList.add("hidden");},3000);}
+function toast(msg, label, fn){var t=document.getElementById("toast");t.textContent=msg;if(label)t.appendChild(el("button",{text:label,onclick:function(){t.classList.add("hidden");fn();}}));t.classList.remove("hidden");clearTimeout(toast.t);toast.t=setTimeout(function(){t.classList.add("hidden");},label?12000:3500);}
 
 // ---------- Storage (Supabase, or this browser only in test mode) ----------
 var CFG = window.ROBRUN_CONFIG || {};
@@ -130,8 +140,14 @@ var MOCK = !CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY;
 function rpc(fn, body){
   if (MOCK) {
     var db = JSON.parse(localStorage.getItem("robrun_mock") || "{}");
-    if (fn === "get_lists") return Promise.resolve(Object.keys(db).sort().map(function(n){return {name:n,items:db[n].items,updated_at:db[n].t};}));
-    if (fn === "save_list") { db[body.p_name.trim()] = {items:body.p_items,t:new Date().toISOString()}; localStorage.setItem("robrun_mock", JSON.stringify(db)); return Promise.resolve(null); }
+    var names = Object.keys(db).filter(function(n){return n!=="_d";}).sort();
+    if (fn === "get_lists") return Promise.resolve(names.map(function(n){return {name:n,items:db[n].items};}));
+    if (fn === "get_crew") return Promise.resolve({discord:!!db._d, lists:names.map(function(n){return {name:n,items:db[n].items,packed_at:db[n].p||null};})});
+    if (fn === "set_discord") { db._d = body.p_url; localStorage.setItem("robrun_mock", JSON.stringify(db)); return Promise.resolve(null); }
+    if (fn === "change_items") {
+      for (var n in body.p_changes) { var d = db[n] = db[n] || {items:{}}; for (var k in body.p_changes[n]) { var v = (d.items[k]||0) + body.p_changes[n][k]; if (v < 0 && body.p_pack) return Promise.reject(new Error("not enough items")); if (v > 0) d.items[k] = Math.min(99, v); else delete d.items[k]; } if (body.p_pack) d.p = new Date().toISOString(); }
+      localStorage.setItem("robrun_mock", JSON.stringify(db)); return Promise.resolve(null);
+    }
   }
   return fetch(CFG.SUPABASE_URL.replace(/\/$/,"") + "/rest/v1/rpc/" + fn, {
     method:"POST",
@@ -144,24 +160,67 @@ function rpc(fn, body){
 }
 
 // ---------- State ----------
-var S = {code:localStorage.getItem("robrun_code")||"", name:localStorage.getItem("robrun_name")||"", lists:[], mine:{}, tab:"mine", saveTimer:null};
+var S = {code:localStorage.getItem("robrun_code")||"", name:localStorage.getItem("robrun_name")||"", lists:[], mine:{}, tab:"mine", saveTimer:null, pending:{}, sending:null, discord:false, packedAt:0};
 
-function load(){
-  return rpc("get_lists",{p_code:S.code}).then(function(rows){
-    S.lists = rows || [];
-    var me = S.lists.filter(function(r){return r.name===S.name;})[0];
-    if (me && !S.saveTimer) S.mine = Object.assign({}, me.items || {});
-    render();
+function useLists(d){
+  S.lists = d.lists || []; S.discord = !!d.discord;
+  var me = S.lists.filter(function(r){return r.name===S.name;})[0];
+  S.mine = Object.assign({}, me && me.items || {});
+  S.packedAt = Math.max(+localStorage.getItem("robrun_minus")||0, me && me.packed_at ? Date.parse(me.packed_at) : 0);
+  [S.sending, S.pending].forEach(function(q){ for (var k in q||{}) S.mine[k] = Math.max(0, Math.min(99, (S.mine[k]||0) + q[k])); }); // changes that are not stored yet
+  if (me) me.items = Object.assign({}, S.mine);
+}
+function load(){ return rpc("get_crew",{p_code:S.code}).then(function(d){ useLists(d); render(); checkReady(); }); }
+// Only the change is sent, never the whole list. So it can't undo what a friend did in the meantime.
+function flush(){
+  clearTimeout(S.saveTimer); S.saveTimer = null;
+  if (S.sending) return S.flushing.then(flush);
+  var q = {}, any = false; for (var k in S.pending) if (S.pending[k]) { q[k] = S.pending[k]; any = true; }
+  if (!any) return load();
+  var c = {}; c[S.name] = q; S.sending = q; S.pending = {};
+  return S.flushing = rpc("change_items",{p_code:S.code,p_changes:c,p_pack:false}).then(function(){ S.sending=null; return load(); }, function(e){ S.sending=null; toast("Could not save: "+e.message); return load().catch(function(){}); });
+}
+function change(k,d){ S.pending[k]=(S.pending[k]||0)+d; S.mine[k]=Math.max(0,Math.min(99,(S.mine[k]||0)+d)); var me=S.lists.filter(function(r){return r.name===S.name;})[0]; if(me) me.items=Object.assign({},S.mine); }
+function setCount(k,n){ n=Math.max(0,Math.min(99,n)); var d=n-(S.mine[k]||0); if(!d) return; if(d<0){ S.packedAt=Date.now(); localStorage.setItem("robrun_minus",String(S.packedAt)); } change(k,d); render(); clearTimeout(S.saveTimer); S.saveTimer=setTimeout(flush,600); }
+
+// ---------- Ready sets ----------
+function crewCount(k){ return S.lists.reduce(function(a,l){return a+((l.items||{})[k]||0);},0); }
+function timesReady(set, count){ return Math.min.apply(null, set[1].map(function(p){ return Math.floor(count(p[0])/p[1]); })); }
+function setName(r,i){ return (r==="E"?"Purple":"Legendary")+" #"+(i+1); }
+function checkReady(){ // tell about sets that became ready since last time
+  var now = {}, news = [], was = JSON.parse(localStorage.getItem("robrun_ready")||"null");
+  ["E","L"].forEach(function(r){ SETS[r].forEach(function(set,i){ var n=now[r+i]=timesReady(set,crewCount); if (was && n>(was[r+i]||0)) news.push([r,i,set]); }); });
+  localStorage.setItem("robrun_ready", JSON.stringify(now));
+  news.forEach(function(x){
+    var title = setName(x[0],x[1])+" is ready!", body = x[2][1].map(function(p){ return NAMES[p[0]]+": "+S.lists.filter(function(l){return (l.items||{})[p[0]]>0;}).map(function(l){return l.name;}).join(", "); }).join("\n");
+    toast(title);
+    try { if (window.Notification && Notification.permission==="granted") { var nt=new Notification(title,{body:body,icon:"icons.png",tag:"robrun-"+x[0]+x[1]}); nt.onclick=function(){ window.focus(); tab("crew"); nt.close(); }; } } catch(e){}
   });
 }
-function save(){
-  clearTimeout(S.saveTimer);
-  S.saveTimer = setTimeout(function(){
-    var items = {}; for (var k in S.mine) if (S.mine[k] > 0) items[k] = S.mine[k];
-    rpc("save_list",{p_code:S.code,p_name:S.name,p_items:items}).then(function(){S.saveTimer=null;return load();}).catch(function(e){S.saveTimer=null;toast("Could not save: "+e.message);});
-  }, 600);
+function need(set,times){ var o={}; set[1].forEach(function(p){ o[p[0]]=p[1]*(times||1); }); return o; }
+function pack(changes, title){ // changes: {name:{item:-n}}
+  return (S.saveTimer||S.sending ? flush() : Promise.resolve()).then(function(){ return rpc("change_items",{p_code:S.code,p_changes:changes,p_pack:true}); }).then(function(){
+    var back = {}; for (var n in changes) { back[n]={}; for (var k in changes[n]) back[n][k]=-changes[n][k]; }
+    toast(title+" packed. Items removed.","Undo",function(){ rpc("change_items",{p_code:S.code,p_changes:back,p_pack:true}).then(load).catch(function(e){toast("Could not undo: "+e.message);}); });
+    return load();
+  }).catch(function(e){ toast(/not enough/.test(e.message) ? "Someone has already used one of these items." : "Could not save: "+e.message); load().catch(function(){}); });
 }
-function setCount(k,n){S.mine[k]=Math.max(0,Math.min(99,n));render();save();}
+function packMine(r,i,set){ var c={}, n=need(set); c[S.name]={}; for (var k in n) c[S.name][k]=-n[k]; pack(c,setName(r,i)); }
+function packCrew(r,i,set){
+  var inputs = [], err = el("div",{"class":"err"});
+  var rows = set[1].map(function(p){
+    var left = p[1], own = S.lists.filter(function(l){return (l.items||{})[p[0]]>0;}).sort(function(a,b){ return (b.name===S.name)-(a.name===S.name) || b.items[p[0]]-a.items[p[0]]; });
+    return el("div",{"class":"found"},[ico(p[0]),el("div",{style:"flex:1"},[NAMES[p[0]]+(p[1]>1?" (need "+p[1]+")":""),el("div",{"class":"give"},own.map(function(l){
+      var n=Math.min(left,l.items[p[0]]); left-=n; var f=el("input",{type:"number",min:"0",max:String(l.items[p[0]]),value:String(n),"aria-label":NAMES[p[0]]+" from "+l.name}); inputs.push({k:p[0],name:l.name,max:l.items[p[0]],f:f}); return el("label",{},[l.name,f]); }))])]);
+  });
+  modal([el("h2",{text:setName(r,i)+" packed"}),el("p",{"class":"muted",text:"Whose items did you use? They are removed from those lists."})].concat(rows,[err,el("div",{"class":"bar",style:"margin-top:10px"},[
+    el("button",{"class":"primary",text:"Remove items",onclick:function(){
+      var c={}, sum={}, bad=false; inputs.forEach(function(x){ var n=parseInt(x.f.value,10)||0; if(n<0||n>x.max) bad=true; if(n){ (c[x.name]=c[x.name]||{})[x.k]=-n; } sum[x.k]=(sum[x.k]||0)+n; });
+      set[1].forEach(function(p){ if(sum[p[0]]!==p[1]) bad=true; });
+      if (bad) { err.textContent="The numbers must add up to what the set needs."; return; }
+      closeModal(); pack(c,setName(r,i)); }}),
+    el("button",{text:"Cancel",onclick:closeModal})])]));
+}
 
 // ---------- Views ----------
 function secTitle(r){return el("h2",{text:r==="E"?"Purple · Special":"Legendary · Unique",style:"color:var(--"+(r==="E"?"epic":"leg")+")"});}
@@ -170,12 +229,13 @@ function render(){ renderMine(); renderCrew(); }
 function setCard(r, i, set, mode){
   var items = set[1], have = 0;
   items.forEach(function(p){ if ((mode.count(p[0])) >= p[1]) have++; });
-  var done = have === items.length;
+  var times = timesReady(set, mode.count), done = times > 0;
   var card = el("div",{"class":"set "+r+(done?" done":"")},[
-    el("div",{"class":"sethead"},[el("h3",{text:"#"+(i+1)}), el("div",{"class":"prog",text: done ? (mode.doneText||"Complete!") : have+"/"+items.length+" items"})])
+    el("div",{"class":"sethead"},[el("h3",{text:"#"+(i+1)}), done ? el("span",{"class":"ready",text:"READY ×"+times}) : el("div",{"class":"prog",text:have+"/"+items.length+" items"})])
   ]);
   items.forEach(function(p){ card.appendChild(mode.row(p[0],p[1])); });
   card.appendChild(el("div",{"class":"prog",text:"Sold separately "+money(set[0])}));
+  if (done) card.appendChild(el("button",{"class":"pack",text:"Packed – remove items",onclick:function(){ mode.pack(r,i,set); }}));
   return {card:card,done:done};
 }
 function renderMine(){
@@ -185,6 +245,7 @@ function renderMine(){
     var grid = el("div",{"class":"grid"}), doneN = 0;
     SETS[r].forEach(function(set,i){
       var c = setCard(r,i,set,{
+        pack:packMine,
         count:function(k){return S.mine[k]||0;},
         row:function(k,q){
           var n = S.mine[k]||0;
@@ -200,7 +261,7 @@ function renderMine(){
     total += doneN;
     root.appendChild(el("div",{"class":"sec"},[
       el("div",{"class":"sechead"},[secTitle(r), cratePill(r),
-        el("span",{"class":"pill",style:"background:var(--"+(r==="E"?"epicbg":"legbg")+")",text:doneN+"/10 sets complete"})]), grid]));
+        el("span",{"class":"pill",style:"background:var(--"+(r==="E"?"epicbg":"legbg")+")",text:doneN+"/10 sets ready"})]), grid]));
   });
   if ((S.mine.deity||0) === 1) root.appendChild(el("p",{"class":"muted",text:"Tip: Deity Statue is used in purple #5 and #8. You need 2 to finish both."}));
 }
@@ -210,14 +271,14 @@ function renderCrew(){
   var members = el("div",{"class":"members"});
   lists.forEach(function(l){
     var n=0; ["E","L"].forEach(function(r){SETS[r].forEach(function(set){ if(set[1].every(function(p){return (l.items[p[0]]||0)>=p[1];})) n++; });});
-    members.appendChild(el("div",{"class":"member"},[el("strong",{text:l.name+(l.name===S.name?" (you)":"")}),el("div",{"class":"muted",text:n+" complete sets · "+Object.keys(l.items||{}).length+" items"})]));
+    members.appendChild(el("div",{"class":"member"},[el("strong",{text:l.name+(l.name===S.name?" (you)":"")}),el("div",{"class":"muted",text:n+" sets ready · "+Object.keys(l.items||{}).length+" items"})]));
   });
   root.appendChild(el("div",{"class":"sec"},[el("h2",{text:"Crew ("+lists.length+")"}),el("div",{style:"height:10px"}),members]));
   ["E","L"].forEach(function(r){
     var grid = el("div",{"class":"grid"});
     SETS[r].forEach(function(set,i){
       grid.appendChild(setCard(r,i,set,{
-        doneText:"Crew can complete!",
+        pack:packCrew,
         count:function(k){return lists.reduce(function(a,l){return a+((l.items||{})[k]||0);},0);},
         row:function(k,q){
           var owners = lists.filter(function(l){return (l.items||{})[k]>0;});
@@ -233,69 +294,39 @@ function renderCrew(){
 function tab(t){S.tab=t;document.getElementById("mine").classList.toggle("hidden",t!=="mine");document.getElementById("crew").classList.toggle("hidden",t!=="crew");document.getElementById("tMine").classList.toggle("on",t==="mine");document.getElementById("tCrew").classList.toggle("on",t==="crew");}
 
 // ---------- Scanning ----------
-var scanner = null, cvLoading = null;
-function loadCV(){
-  if (cvLoading) return cvLoading;
-  cvLoading = new Promise(function(res, rej){
-    var urls = ["https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js","https://docs.opencv.org/4.10.0/opencv.js"];
-    (function tryUrl(i){
-      if (i >= urls.length) return rej(new Error("Could not load the image engine. Check your internet connection."));
-      var s = document.createElement("script"); s.src = urls[i]; s.async = true;
-      s.onerror = function(){ tryUrl(i+1); };
-      s.onload = function(){
-        var n = 0, t = setInterval(function(){
-          if (window.cv && window.cv.Mat) { clearInterval(t); res({cv: window.cv}); } // wrapped: cv is a thenable and would loop forever if resolved directly
-          else if (++n > 600) { clearInterval(t); rej(new Error("Image engine did not start.")); }
-        }, 50);
-      };
-      document.head.appendChild(s);
-    })(0);
-  });
-  return cvLoading;
+// Everything is recognised in a background worker (scan.js), on this PC.
+var worker = null, jobs = {}, jobId = 0;
+function getWorker(){
+  if (worker) return worker;
+  worker = new Worker("scan.js?v=2");
+  worker.onmessage = function(e){ if (e.data.tick) return autoTick(); var j=jobs[e.data.id]; delete jobs[e.data.id]; if (j) e.data.error ? j[1](new Error(e.data.error)) : j[0](e.data.result); };
+  worker.onerror = function(e){ for (var k in jobs) jobs[k][1](new Error(e.message||"The scanner could not start.")); jobs={}; worker=null; };
+  return worker;
 }
-function imgToMat(cv, img){
-  var c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
-  c.getContext("2d").drawImage(img,0,0);
-  return cv.imread(c);
-}
-function getScanner(cv){
-  if (scanner) return Promise.resolve(scanner);
-  return new Promise(function(res,rej){
-    var im = new Image(); im.onload=function(){ var m=imgToMat(cv,im); scanner=new RobRunScanner(cv,m); m.delete(); res(scanner); }; im.onerror=function(){rej(new Error("icons.png missing"));}; im.src="icons.png";
-  });
-}
+function analyzeFile(f){ return new Promise(function(res,rej){ var id=++jobId; jobs[id]=[res,rej]; try { getWorker().postMessage({id:id,file:f}); } catch(e){ delete jobs[id]; rej(e); } }); }
+function byTime(a,b){ return a.lastModified-b.lastModified; }
 function scanFiles(files, after){
-  files = Array.prototype.filter.call(files, function(f){return /^image\//.test(f.type);});
+  files = Array.prototype.filter.call(files, function(f){return /^image\//.test(f.type);}).sort(byTime);
   if (!files.length) return;
-  modal([el("h2",{text:"Scanning…"}),el("p",{"class":"muted",id:"scanMsg",text:"Loading the image engine (first time only, about 10 MB)."})]);
-  var found = {};
-  loadCV().then(function(w){ var cv = w.cv; return getScanner(cv).then(function(sc){
-    return files.reduce(function(p,f,idx){ return p.then(function(){
-      document.getElementById("scanMsg").textContent = "Looking at screenshot "+(idx+1)+" of "+files.length+"…";
-      return new Promise(function(res){ setTimeout(res, 30); }).then(function(){
-        return new Promise(function(res,rej){
-          var url = URL.createObjectURL(f), im = new Image();
-          im.onload = function(){ try{ var m = imgToMat(cv, im); var r = sc.scan(m); m.delete(); var here={}; r.forEach(function(x){ here[x.key]=(here[x.key]||0)+1; }); for (var k in here) found[k]=Math.max(found[k]||0, here[k]); res(); } catch(e){ rej(e); } finally { URL.revokeObjectURL(url); } };
-          im.onerror = function(){ URL.revokeObjectURL(url); rej(new Error("Could not read that image.")); };
-          im.src = url;
-        });
-      });
-    }); }, Promise.resolve());
-  }); }).then(function(){ if (after) after(); showFound(found); }).catch(function(e){ modal([el("h2",{text:"Scan failed"}),el("p",{text:e.message}),el("button",{text:"Close",onclick:closeModal})]); });
+  modal([el("h2",{text:"Scanning…"}),el("p",{"class":"muted",id:"scanMsg",text:""})]);
+  var shots = [];
+  files.reduce(function(p,f,idx){ return p.then(function(){ var m=document.getElementById("scanMsg"); if (m) m.textContent="Looking at screenshot "+(idx+1)+" of "+files.length+"…"; return analyzeFile(f); }).then(function(r){ shots.push(r); }); }, Promise.resolve())
+    .then(function(){ if (after) after(); var c=RobRun.combine(shots); showFound(c.counts, c.repeats, shots.some(function(s){return s.desk;})); })
+    .catch(function(e){ modal([el("h2",{text:"Scan failed"}),el("p",{text:e.message}),el("button",{text:"Close",onclick:closeModal})]); });
 }
-function showFound(found){
+function showFound(found, repeats, desk){
   var keys = Object.keys(found).sort(function(a,b){return ORDER.indexOf(a)-ORDER.indexOf(b);});
-  if (!keys.length) return modal([el("h2",{text:"No collection items found"}),el("p",{"class":"muted",text:"Make sure the bag or storage grid is fully visible and the screenshot is full size. You can always tick items by hand."}),el("button",{text:"Close",onclick:closeModal})]);
+  if (!keys.length) return modal([el("h2",{text:"No collection items found"}),el("p",{"class":"muted",text:(desk?"The Collections table only shows what you still need, so it is skipped. Take the screenshot of your bag or storage instead. ":"Make sure the bag or storage grid is fully visible and the screenshot is full size. ")+"You can always add items by hand."}),el("button",{text:"Close",onclick:closeModal})]);
   var rows = keys.map(function(k){
     var cb = el("input",{type:"checkbox"}); cb.checked = true;
     var num = el("input",{type:"number",min:"1",max:"99",value:String(found[k]),style:"width:64px","aria-label":"How many "+NAMES[k]});
     return {k:k,cb:cb,num:num,row:el("div",{"class":"found"},[cb,ico(k),el("div",{style:"flex:1"},[NAMES[k],el("div",{"class":"need",text:"you have "+(S.mine[k]||0)+" now"})]),num])};
   });
   modal([el("h2",{text:"Found "+keys.length+" item"+(keys.length>1?"s":"")}),
-    el("p",{"class":"muted",text:"Untick anything that is wrong and set how many you have (stacks show a number in the corner). Ticked items are set to at least this number."})]
+    el("p",{"class":"muted",text:"Untick anything that is wrong. Ticked items are set to at least this number."+(repeats?" Items that are on more than one screenshot of the same storage are counted once.":"")})]
     .concat(rows.map(function(r){return r.row;}))
     .concat([el("div",{"class":"bar",style:"margin-top:16px"},[
-      el("button",{"class":"primary",text:"Add to my list",onclick:function(){ rows.forEach(function(r){ if(r.cb.checked){ var n=parseInt(r.num.value,10)||1; S.mine[r.k]=Math.max(S.mine[r.k]||0,n);} }); closeModal(); render(); save(); toast("List updated"); }}),
+      el("button",{"class":"primary",text:"Add to my list",onclick:function(){ rows.forEach(function(r){ if(r.cb.checked){ var n=parseInt(r.num.value,10)||1; if(n>(S.mine[r.k]||0)) change(r.k,n-(S.mine[r.k]||0));} }); closeModal(); render(); flush(); toast("List updated"); }}),
       el("button",{text:"Cancel",onclick:closeModal})])]));
 }
 function modal(kids){ var b=document.getElementById("modalBox"); b.textContent=""; kids.forEach(function(k){b.appendChild(k);}); document.getElementById("modal").classList.remove("hidden"); }
@@ -320,14 +351,60 @@ function listImages(dir, out, depth){
 function folderInfo(dir){
   var el2 = document.getElementById("folderInfo");
   if (!FOLDER_OK) return;
-  var last = +localStorage.getItem("robrun_lastscan") || 0;
+  AUTO.dir = dir || AUTO.dir;
+  var last = +localStorage.getItem("robrun_lastscan") || 0, paused = AUTO.want && !AUTO.on;
   el2.classList.remove("hidden"); el2.textContent = "";
-  el2.appendChild(document.createTextNode(dir ? "Screenshot folder: " + dir.name + (last ? " · last scan " + new Date(last).toLocaleString() : "") + " · " : "No screenshot folder connected yet · "));
-  el2.appendChild(el("a",{href:"#",text:dir?"Change folder":"Connect folder",onclick:function(e){ e.preventDefault(); pickFolder(); }}));
+  el2.appendChild(el("span",{"class":"dot"+(AUTO.on?" on":"")}));
+  el2.appendChild(document.createTextNode((AUTO.on ? "Auto-scan is on. Keep this page open while you play" : paused ? "Auto-scan is paused" : "Auto-scan is off") + " · "));
+  el2.appendChild(el("a",{href:"#",text:AUTO.on?"Turn off":paused?"Resume":"Turn on",onclick:function(e){ e.preventDefault(); AUTO.on ? autoStop() : autoStart(); }}));
+  if (AUTO.dir) { el2.appendChild(document.createTextNode(" · Folder: " + AUTO.dir.name + (last ? ", last scan " + new Date(last).toLocaleString() : "") + " · ")); el2.appendChild(el("a",{href:"#",text:"Change folder",onclick:function(e){ e.preventDefault(); pickFolder(); }})); }
+  if (AUTO.note) el2.appendChild(el("div",{style:"margin-top:4px",text:AUTO.note}));
+}
+// Auto-scan: looks in the folder every 20 seconds. Screenshots taken within 10 minutes of each other are added up together.
+var AUTO = {on:false, want:localStorage.getItem("robrun_auto")==="1", dir:null, busy:false, note:"", ticks:0};
+var GROUP_GAP = 10*60*1000;
+function allowed(dir, ask){ return dir.queryPermission({mode:"read"}).then(function(p){ return p==="granted" || !ask ? p : dir.requestPermission({mode:"read"}); }).then(function(p){ return p==="granted"; }); }
+function autoRun(dir){
+  AUTO.on = AUTO.want = true; localStorage.setItem("robrun_auto","1");
+  if (!localStorage.getItem("robrun_lastscan")) localStorage.setItem("robrun_lastscan", String(Date.now()));
+  if (navigator.locks && !AUTO.lock) { AUTO.lock = true; navigator.locks.request("robrun-auto", function(){ AUTO.holds = true; return new Promise(function(){}); }); } else if (!navigator.locks) AUTO.holds = true; // one tab at a time
+  getWorker().postMessage({tick:20000}); folderInfo(dir); autoTick();
+}
+function autoStart(){
+  var get = AUTO.dir ? allowed(AUTO.dir, true).then(function(ok){ return ok ? AUTO.dir : pickFolder(); }) : pickFolder();
+  get.then(function(dir){ if (!dir) return; autoRun(dir); if (window.Notification && Notification.permission==="default") Notification.requestPermission(); }).catch(function(e){ toast("Could not start auto-scan: "+e.message); });
+}
+function autoStop(){ AUTO.on = AUTO.want = false; AUTO.note = ""; localStorage.setItem("robrun_auto","0"); if (worker) worker.postMessage({tick:0}); folderInfo(); }
+function autoTick(){
+  if (document.hidden && ++AUTO.ticks % 2 === 0 && !S.saveTimer && !S.sending && S.lists.length) load().catch(function(){}); // keeps notifications coming while the page is in the background
+  if (!AUTO.on || AUTO.busy || !AUTO.holds || !AUTO.dir || document.getElementById("app").classList.contains("hidden")) return;
+  AUTO.busy = true;
+  var last = +localStorage.getItem("robrun_lastscan") || Date.now();
+  allowed(AUTO.dir,false).then(function(ok){
+    if (!ok) { AUTO.on = false; folderInfo(); return; }
+    return listImages(AUTO.dir, [], 0).then(function(all){
+      var fresh = all.filter(function(f){ return f.lastModified > last && f.lastModified < Date.now()-1500 && f.size; }).sort(byTime).slice(-40);
+      if (!fresh.length) return;
+      return idbGet("group").then(function(g){
+        g = g || [];
+        return fresh.reduce(function(p,f){ return p.then(function(){ return analyzeFile(f); }).then(function(r){ if (g.length && f.lastModified-g[g.length-1].t > GROUP_GAP) g=[]; g.push({t:f.lastModified,r:r}); }, function(){}); }, Promise.resolve()).then(function(){
+          g = g.slice(-40); localStorage.setItem("robrun_lastscan", String(fresh[fresh.length-1].lastModified));
+          return idbSet("group",g).then(function(){ return S.saveTimer||S.sending ? flush() : load(); }).then(function(){
+            // pictures from before you packed a set (or pressed minus) show items you no longer have
+            var c = RobRun.combine(g.filter(function(x){return x.t>S.packedAt;}).map(function(x){return x.r;})).counts, add = {}, txt = [];
+            for (var k in c) { var d=c[k]-(S.mine[k]||0); if (d>0) { add[k]=d; txt.push((d>1?d+"× ":"")+NAMES[k]); } }
+            var at = new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
+            AUTO.note = at+": "+(txt.length ? "added "+txt.join(", ") : "looked at "+fresh.length+" new screenshot"+(fresh.length>1?"s":"")+", nothing new");
+            if (txt.length) { for (k in add) change(k,add[k]); render(); toast("Added "+txt.join(", "),"Undo",function(){ S.packedAt=Date.now(); localStorage.setItem("robrun_minus",String(S.packedAt)); for (var k in add) change(k,-add[k]); render(); flush(); }); return flush(); }
+          });
+        });
+      });
+    });
+  }).catch(function(e){ AUTO.note = "Auto-scan problem: "+e.message; }).then(function(){ AUTO.busy=false; folderInfo(); });
 }
 function pickFolder(){
   return window.showDirectoryPicker({id:"robrun-shots", mode:"read"}).then(function(dir){
-    localStorage.removeItem("robrun_lastscan"); pickedDir = dir;
+    if (AUTO.dir) localStorage.removeItem("robrun_lastscan"); pickedDir = AUTO.dir = dir; if (AUTO.on) localStorage.setItem("robrun_lastscan", String(Date.now()));
     return idbSet("shotsDir", dir).catch(function(){}).then(function(){ folderInfo(dir); return dir; });
   }).catch(function(e){ if (e.name !== "AbortError") toast("Could not open that folder: " + e.message); return null; });
 }
@@ -352,9 +429,25 @@ function scanFolder(){
 if (FOLDER_OK) {
   document.getElementById("folderBtn").classList.remove("hidden");
   document.getElementById("folderBtn").onclick = scanFolder;
-  idbGet("shotsDir").then(folderInfo).catch(function(){});
+  idbGet("shotsDir").then(function(dir){ if (!dir || !AUTO.want) return folderInfo(dir); AUTO.dir = dir; return allowed(dir,false).then(function(ok){ ok ? autoRun(dir) : folderInfo(dir); }); }).catch(function(){ folderInfo(); });
 } else {
   document.getElementById("scanBtn").classList.add("primary");
+}
+
+// ---------- Notifications ----------
+function notifyDialog(){
+  var can = "Notification" in window, url = el("input",{type:"password",placeholder:"https://discord.com/api/webhooks/…",autocomplete:"off","aria-label":"Discord webhook link"}), err = el("div",{"class":"err"});
+  function send(v,msg){ err.textContent=""; rpc("set_discord",{p_code:S.code,p_url:v}).then(function(){ S.discord=!!v; closeModal(); toast(msg); }).catch(function(e){ err.textContent=/webhook/.test(e.message)?"That is not a Discord webhook link.":e.message; }); }
+  modal([el("h2",{text:"Notifications"}),
+    el("p",{"class":"muted",text:"You get a message when the crew has everything for a set."}),
+    el("h3",{text:"On this PC"}),
+    el("p",{"class":"muted",text:!can?"This browser does not support it.":Notification.permission==="granted"?"On. Windows may hide them while you play in full screen.":Notification.permission==="denied"?"Blocked. Click the icon to the left of the address to allow notifications.":"Off."}),
+    can&&Notification.permission==="default"?el("button",{text:"Turn on",onclick:function(){ Notification.requestPermission().then(notifyDialog); }}):el("span"),
+    el("h3",{style:"margin-top:18px",text:"Discord, for the whole crew"}),
+    el("p",{"class":"muted",text:S.discord?"Connected. Paste a new link to change channel.":"In Discord: right-click the channel → Edit Channel → Integrations → Webhooks → New Webhook → Copy Webhook URL. Paste it here. You need permission to manage webhooks on the server."}),
+    url, err,
+    el("div",{"class":"bar"},[el("button",{"class":"primary",text:S.discord?"Change":"Connect",onclick:function(){ if(!url.value.trim()){ err.textContent="Paste the link first."; return; } send(url.value.trim(),"Discord connected. A test message was sent."); }}),
+      S.discord?el("button",{text:"Disconnect",onclick:function(){ send("","Discord disconnected."); }}):null, el("button",{text:"Close",onclick:closeModal})])]);
 }
 
 // ---------- Login and wiring ----------
@@ -368,18 +461,17 @@ function showLogin(msg){
 function enter(){
   var code = document.getElementById("code").value.trim(), name = document.getElementById("name").value.trim();
   if (!code || !name) { document.getElementById("loginErr").textContent = "Fill in both the crew code and your name."; return; }
-  S.code = code; S.name = name; S.mine = {}; S.saveTimer = null;
+  clearTimeout(S.saveTimer); S.code = code; S.name = name; S.mine = {}; S.saveTimer = null; S.pending = {}; S.sending = null;
   document.getElementById("enter").disabled = true;
-  rpc("get_lists",{p_code:code}).then(function(rows){
+  rpc("get_crew",{p_code:code}).then(function(d){
+    if (localStorage.getItem("robrun_name") !== name) { localStorage.removeItem("robrun_minus"); idbSet("group",[]).catch(function(){}); }
     localStorage.setItem("robrun_code",code); localStorage.setItem("robrun_name",name);
-    S.lists = rows || [];
-    var me = S.lists.filter(function(r){return r.name===name;})[0];
-    S.mine = me ? Object.assign({}, me.items) : {};
-    if (!me) rpc("save_list",{p_code:code,p_name:name,p_items:{}}).then(load);
+    useLists(d);
+    if (!S.lists.some(function(r){return r.name===name;})) { var c={}; c[name]={}; rpc("change_items",{p_code:code,p_changes:c,p_pack:false}).then(load).catch(function(){}); }
     document.getElementById("login").classList.add("hidden");
     document.getElementById("app").classList.remove("hidden");
     document.getElementById("who").textContent = "Signed in as " + name + (MOCK ? " · test mode" : "");
-    render();
+    render(); checkReady();
   }).catch(function(e){
     showLogin(/wrong code/.test(e.message) ? "Wrong crew code." : "Could not connect: " + e.message);
   }).then(function(){ document.getElementById("enter").disabled = false; });
@@ -391,6 +483,7 @@ document.getElementById("code").addEventListener("change",function(){
   var code=this.value.trim(); if(!code) return;
   rpc("get_lists",{p_code:code}).then(function(rows){ var dl=document.getElementById("names"); dl.textContent=""; (rows||[]).forEach(function(r){dl.appendChild(el("option",{value:r.name}));}); }).catch(function(){});
 });
+document.getElementById("notifyBtn").onclick = notifyDialog;
 document.getElementById("logout").onclick = function(){ showLogin(""); };
 document.getElementById("tMine").onclick = function(){ tab("mine"); };
 document.getElementById("tCrew").onclick = function(){ tab("crew"); };
@@ -406,7 +499,7 @@ document.addEventListener("paste",function(e){
   if (files.length) scanFiles(files);
 });
 document.getElementById("modal").addEventListener("click",function(e){ if(e.target.id==="modal") closeModal(); });
-setInterval(function(){ if (!document.hidden && !document.getElementById("app").classList.contains("hidden") && !S.saveTimer) load().catch(function(){}); }, 30000);
+setInterval(function(){ if (!document.hidden && !document.getElementById("app").classList.contains("hidden") && !S.saveTimer && !S.sending) load().catch(function(){}); }, 30000);
 
 if (S.code && S.name) { document.getElementById("code").value = S.code; document.getElementById("name").value = S.name; enter(); } else showLogin("");
 </script>
