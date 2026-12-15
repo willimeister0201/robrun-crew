@@ -24,7 +24,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}
 .muted{color:var(--muted)}
 .err{color:#ff8f8f;min-height:20px;margin-top:10px}
 header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;margin-bottom:20px}
-.tabs{display:flex;gap:6px;background:#0d0b12;padding:4px;border-radius:12px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;background:#0d0b12;padding:4px;border-radius:12px}
 .tabs button{background:transparent;padding:8px 14px}
 .tabs button.on{background:#2d2840}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
@@ -86,6 +86,14 @@ th{font-size:12px;color:var(--muted);font-weight:500}
 .calc input,.calc select{padding:7px 10px;width:100%}
 .big{font:700 26px 'Space Grotesk',sans-serif}
 .wipe.soon{color:var(--leg)}
+.rowbtn{padding:6px 12px;font-size:13px}
+.srv{display:flex;flex-wrap:wrap;gap:14px 40px;align-items:center;justify-content:space-between}
+.life{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.life label{margin:0 0 4px}
+.preview{margin-top:14px;line-height:1.5;min-height:42px}
+.modal select{width:100%}
+td .bar{gap:6px;justify-content:flex-end}
+@media(max-width:560px){.by{display:none}}
 .money{display:flex;flex-wrap:wrap;gap:14px 34px;align-items:flex-end}
 .hidden{display:none!important}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#2d2840;padding:10px 16px;border-radius:10px;z-index:20}
@@ -115,7 +123,7 @@ th{font-size:12px;color:var(--muted);font-weight:500}
       <div class="muted"><span id="who"></span> · <span id="wipe" class="wipe"></span></div>
     </div>
     <div class="bar">
-      <div class="tabs"><button id="tMine" class="on">My list</button><button id="tCrew">Crew</button><button id="tWhere">Where to go</button><button id="tTools">Tools</button></div>
+      <div class="tabs"><button id="tMine" class="on">My list</button><button id="tCrew">Crew</button><button id="tWhere">Where to go</button><button id="tWipes">Wipes</button><button id="tTools">Tools</button></div>
       <button class="primary hidden" id="folderBtn">Scan new screenshots</button>
       <button id="scanBtn">Scan screenshot</button>
       <button id="notifyBtn">Notifications</button>
@@ -128,6 +136,7 @@ th{font-size:12px;color:var(--muted);font-weight:500}
   <div id="mine"></div>
   <div id="crew" class="hidden"></div>
   <div id="where" class="hidden"></div>
+  <div id="wipes" class="hidden"></div>
   <div id="tools" class="hidden"></div>
 </div>
 
@@ -181,11 +190,13 @@ function rpc(fn, body){
     var db = JSON.parse(localStorage.getItem("robrun_mock") || "{}");
     var names = Object.keys(db).filter(function(n){return n[0]!=="_";}).sort();
     if (fn === "get_lists") return Promise.resolve(names.map(function(n){return {name:n,items:db[n].items};}));
-    if (fn === "get_crew") return Promise.resolve({discord:!!db._d, wipe_at:db._w||null, can_restore:!!db._b, packs:db._p||[], lists:names.map(function(n){return {name:n,items:db[n].items,packed_at:db[n].p||null};})});
+    if (fn === "get_crew") return Promise.resolve({discord:!!db._d, wipe_at:db._w||null, can_restore:!!db._b, packs:db._p||[], server:db._s||null, servers:db._v||[], lists:names.map(function(n){return {name:n,items:db[n].items,packed_at:db[n].p||null};})});
     if (fn === "set_discord") { db._d = body.p_url; localStorage.setItem("robrun_mock", JSON.stringify(db)); return Promise.resolve(null); }
     var put = function(){ localStorage.setItem("robrun_mock", JSON.stringify(db)); return Promise.resolve(null); };
     if (fn === "set_wipe") { db._w = body.p_at; return put(); }
-    if (fn === "new_wipe") { if ((db._w||null) !== body.p_old) return Promise.reject(new Error("already started")); db._b = JSON.stringify(db); names.forEach(function(n){ db[n]={items:{},p:new Date().toISOString()}; }); db._p=[]; db._w=body.p_at; return put(); }
+    if (fn === "new_wipe") { if ((db._w||null) !== body.p_old) return Promise.reject(new Error("already started")); db._b = JSON.stringify(db); names.forEach(function(n){ db[n]={items:{},p:new Date().toISOString()}; }); db._p=[]; if (db._w!==body.p_at) db._s=null; db._w=body.p_at; return put(); }
+    if (fn === "set_server") { db._v = (db._v||[]).filter(function(v){return v.id!==body.p_id;}); if (body.p_id) db._v.push({id:body.p_id,kind:body.p_kind,opened_at:body.p_opened,by:body.p_who}); if (body.p_mine) db._s = body.p_id; if (body.p_mine||db._s===body.p_id) db._w = new Date(Date.parse(body.p_opened)+WEEK).toISOString(); return put(); }
+    if (fn === "remove_server") { db._v = (db._v||[]).filter(function(v){return v.id!==body.p_id;}); return put(); }
     if (fn === "restore_wipe") { db = JSON.parse(db._b); return put(); }
     if (fn === "change_items") {
       if (body.p_set) { db._p = db._p||[]; if (body.p_set[0]==="-") { var ix=db._p.findIndex(function(x){return "-"+x.r+x.n===body.p_set;}); if(ix>=0) db._p.splice(ix,1); } else db._p.unshift({at:new Date().toISOString(),who:body.p_who,r:body.p_set[0],n:+body.p_set.slice(1)}); }
@@ -204,10 +215,10 @@ function rpc(fn, body){
 }
 
 // ---------- State ----------
-var S = {code:localStorage.getItem("robrun_code")||"", name:localStorage.getItem("robrun_name")||"", lists:[], mine:{}, tab:"mine", saveTimer:null, pending:{}, sending:null, discord:false, packedAt:0, wipeAt:null, canRestore:false, packs:[]};
+var S = {code:localStorage.getItem("robrun_code")||"", name:localStorage.getItem("robrun_name")||"", lists:[], mine:{}, tab:"mine", saveTimer:null, pending:{}, sending:null, discord:false, packedAt:0, wipeAt:null, canRestore:false, packs:[], server:null, servers:[]};
 
 function useLists(d){
-  S.lists = d.lists || []; S.discord = !!d.discord; S.wipeAt = d.wipe_at || null; S.canRestore = !!d.can_restore; S.packs = d.packs || [];
+  S.lists = d.lists || []; S.discord = !!d.discord; S.wipeAt = d.wipe_at || null; S.canRestore = !!d.can_restore; S.packs = d.packs || []; S.server = d.server || null; S.servers = d.servers || [];
   var me = S.lists.filter(function(r){return r.name===S.name;})[0];
   S.mine = Object.assign({}, me && me.items || {});
   S.packedAt = Math.max(+localStorage.getItem("robrun_minus")||0, me && me.packed_at ? Date.parse(me.packed_at) : 0);
@@ -269,7 +280,7 @@ function packCrew(r,i,set){
 // ---------- Views ----------
 function secTitle(r){return el("h2",{text:r==="E"?"Purple · Special":"Legendary · Unique",style:"color:var(--"+(r==="E"?"epic":"leg")+")"});}
 function cratePill(r){return el("span",{"class":"pill",style:"border:1px solid var(--"+(r==="E"?"epicln":"legln")+");color:var(--"+(r==="E"?"epic":"leg")+")",text:money(CRATE[r])+" per crate"});}
-function render(){ renderMine(); renderCrew(); renderWhere(); renderWipe(); }
+function render(){ renderMine(); renderCrew(); renderWhere(); renderWipe(); renderWipes(); }
 function setCard(r, i, set, mode){
   var items = set[1], have = 0;
   items.forEach(function(p){ if ((mode.count(p[0])) >= p[1]) have++; });
@@ -380,35 +391,111 @@ function renderWhere(){
 var WEEK = 7*24*3600*1000;
 function renderWipe(){
   var w = document.getElementById("wipe"), left = S.wipeAt ? Date.parse(S.wipeAt)-Date.now() : 0, h = Math.floor(left/3600000), txt;
-  if (!S.wipeAt) txt = "Set wipe time"; else if (left <= 0) txt = "The wipe is over. Start a new one";
+  if (!S.wipeAt) txt = "Set our server"; else if (left <= 0) txt = "The wipe is over. Start a new one";
   else txt = "Wipe in "+(h>=48 ? Math.floor(h/24)+" days "+h%24+" h" : h>=1 ? h+" h "+Math.floor(left/60000)%60+" min" : Math.ceil(left/60000)+" min")+(h<24 ? ". Pack and sell now" : "");
   w.className = "wipe"+(S.wipeAt&&h<24?" soon":""); w.textContent = "";
-  w.appendChild(el("a",{href:"#",style:S.wipeAt&&h<24?"color:inherit":"",text:txt,onclick:function(e){ e.preventDefault(); wipeDialog(); }}));
+  w.appendChild(el("a",{href:"#",style:S.wipeAt&&h<24?"color:inherit":"",text:(S.server?S.server+" · ":"")+txt,onclick:function(e){ e.preventDefault(); tab("wipes"); }}));
 }
 function localInput(d){ return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16); }
-function wipeDialog(){
-  var old = S.wipeAt, at = el("input",{type:"datetime-local",id:"wipeAt",value:localInput(new Date(old&&Date.parse(old)>Date.now()?Date.parse(old):Date.now()+WEEK))}), err = el("div",{"class":"err"});
-  function when(){ var d=new Date(at.value); if(isNaN(d)||d<Date.now()){ err.textContent="Choose a time in the future."; return null; } return d.toISOString(); }
-  function fail(e){ err.textContent = /already started/.test(e.message) ? "A friend has just changed this. Close and look again." : /bad time/.test(e.message) ? "Choose a time within the next month." : e.message; load().catch(function(){}); }
-  modal([el("h2",{text:"Wipe"}),
-    el("p",{"class":"muted",text:"A server is wiped 7 days after it opened, and every item is lost."}),
-    el("label",{"for":"wipeAt",text:"Your server wipes at (your local time)"}), at, err,
-    el("div",{"class":"bar"},[el("button",{"class":"primary",text:"Save time",onclick:function(){ var t=when(); if(t) rpc("set_wipe",{p_code:S.code,p_at:t}).then(function(){ closeModal(); toast("Wipe time saved"); return load(); }).catch(fail); }}),el("button",{text:"Close",onclick:closeModal})]),
-    el("h3",{style:"margin-top:22px",text:"New wipe"}),
-    el("p",{"class":"muted",text:"Empties the lists of everyone in the crew, and the list of packed crates. A copy is kept, so it can be undone."}),
-    el("div",{"class":"bar"},[el("button",{text:"Start new wipe…",onclick:function(){ confirmWipe(old); }}),
-      S.canRestore?el("button",{text:"Bring back lists from before the last wipe",onclick:function(){ rpc("restore_wipe",{p_code:S.code}).then(function(){ closeModal(); toast("The old lists are back"); return load(); }).catch(fail); }}):null])]);
-}
-function confirmWipe(old){
-  var n = S.lists.reduce(function(a,l){ for (var k in l.items||{}) a+=l.items[k]; return a; },0), at = el("input",{type:"datetime-local",id:"newWipeAt",value:localInput(new Date(Date.now()+WEEK))}), err = el("div",{"class":"err"});
+function confirmWipe(old, newAt){ // newAt: the wipe time is already known, because the server was changed first
+  var n = S.lists.reduce(function(a,l){ for (var k in l.items||{}) a+=l.items[k]; return a; },0), at = el("input",{type:"datetime-local",id:"newWipeAt",value:localInput(new Date(newAt?Date.parse(newAt):Date.now()+WEEK))}), err = el("div",{"class":"err"});
   modal([el("h2",{text:"Empty all lists?"}),el("p",{text:n+(n===1?" item":" items")+" from "+S.lists.length+(S.lists.length===1?" member":" members")+" will be removed."}),
-    el("label",{"for":"newWipeAt",text:"The new server wipes at (your local time)"}), at, err,
+    newAt?el("p",{"class":"muted",text:"Items don't follow you to a new server. A copy is kept, so this can be undone."}):el("div",{},[el("label",{"for":"newWipeAt",text:"The new server wipes at (your local time)"}), at]), err,
     el("div",{"class":"bar"},[el("button",{"class":"primary",text:"Empty all lists",onclick:function(){
-      var d=new Date(at.value); if(isNaN(d)||d<Date.now()){ err.textContent="Choose a time in the future."; return; }
-      (S.saveTimer||S.sending?flush():Promise.resolve()).then(function(){ return rpc("new_wipe",{p_code:S.code,p_who:S.name,p_old:old,p_at:d.toISOString()}); }).then(function(){ closeModal(); toast("New wipe started. All lists are empty.","Undo",function(){ rpc("restore_wipe",{p_code:S.code}).then(load).catch(function(e){toast("Could not undo: "+e.message);}); }); return load(); })
+      var d=newAt?new Date(newAt):new Date(at.value); if(isNaN(d)||d<Date.now()){ err.textContent="Choose a time in the future."; return; }
+      (S.saveTimer||S.sending?flush():Promise.resolve()).then(function(){ return rpc("new_wipe",{p_code:S.code,p_who:S.name,p_old:old,p_at:newAt||d.toISOString()}); }).then(function(){ closeModal(); toast("New wipe started. All lists are empty.","Undo",function(){ rpc("restore_wipe",{p_code:S.code}).then(load).catch(function(e){toast("Could not undo: "+e.message);}); }); return load(); })
         .catch(function(e){ err.textContent=/already started/.test(e.message)?"A friend has already started the new wipe.":e.message; load().catch(function(){}); }); }}),
-      el("button",{text:"Cancel",onclick:closeModal})])]);
+      el("button",{text:newAt?"Keep the lists":"Cancel",onclick:closeModal})])]);
 }
+
+// ---------- Wipes page ----------
+var KINDS = {V:"Veterans", F:"First-Timers"};
+var FILTER = {region:localStorage.getItem("robrun_region")||"EU", kind:localStorage.getItem("robrun_kind")||""};
+// The game writes the ID as "EU-0 5450" in the server list and "EU-05450" on the map. Only the number means EU.
+function parseId(t){ var m = /^(?:(EU|US)[\s-]*)?0?\s*([1-9]\d{2,5})$/i.exec(t.trim()); return m ? (m[1]||"EU").toUpperCase()+"-0 "+m[2] : null; }
+function span(ms){ var m=Math.max(0,Math.floor(ms/60000)), h=Math.floor(m/60), d=Math.floor(h/24); return d?d+"d "+h%24+"h":h?h+"h "+m%60+"m":m+" min"; }
+function at(ms){ return new Date(ms).toLocaleString([], {weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}); }
+// Kefir opens one server a day in each region: 17:00 UTC in EU, 8 PM New York time in US. More open when others are full.
+function nextOpening(region){
+  var d = new Date(); d.setUTCMinutes(0,0,0);
+  for (var i=0;i<26;i++) { d = new Date(d.getTime()+3600000); if (region==="EU" ? d.getUTCHours()===17 : +d.toLocaleString("en-US",{timeZone:"America/New_York",hour:"numeric",hourCycle:"h23"})===20) return d.getTime(); }
+}
+function saveServer(id, kind, opened, mine){ return rpc("set_server",{p_code:S.code,p_id:id,p_kind:kind||null,p_opened:new Date(opened).toISOString(),p_mine:mine,p_who:S.name}).then(load); }
+// After a change of server the old items are gone in the game, so ask if the lists should be emptied too.
+function changedServer(before){ var moved = before && S.server && before!==S.server, any = S.packs.length || S.lists.some(function(l){return Object.keys(l.items||{}).length;}); if (moved && any) confirmWipe(S.wipeAt, S.wipeAt); else { closeModal(); toast("Our server is saved"); } }
+function serverDialog(mine, v){
+  v = v || {};
+  var id = el("input",{id:"srvId",autocomplete:"off",placeholder:"EU-0 5450",value:v.id||""}), kind = el("select",{id:"srvKind"},[["","Don't know"],["V","Veterans"],["F","First-Timers"]].map(function(o){ var e=el("option",{value:o[0],text:o[1]}); if((v.kind||"")===o[0]) e.selected=true; return e; }));
+  var how = el("select",{id:"srvHow"},[["age","Server lifetime (how long it has been open)"],["left","Time left until the wipe"],["at","The exact wipe time"]].map(function(o){ return el("option",{value:o[0],text:o[1]}); }));
+  var f = ["Days","Hours","Minutes"].map(function(t,i){ return el("input",{id:"srv"+t,type:"number",min:"0",max:String([7,23,59][i]),inputmode:"numeric"}); });
+  var life = el("div",{"class":"life",style:"margin-top:10px"},["Days","Hours","Minutes"].map(function(t,i){ return el("div",{},[el("label",{"for":"srv"+t,text:t}),f[i]]); }));
+  var time = el("input",{type:"datetime-local",id:"srvAt","aria-label":"Wipe time, your local time",style:"margin-top:10px"});
+  var prev = el("div",{"class":"preview","aria-live":"polite"}), err = el("div",{"class":"err"});
+  if (v.opened_at) { how.value="at"; time.value=localInput(new Date(Date.parse(v.opened_at)+WEEK)); }
+  function opened(){ // when the server opened, or null while the form is not complete
+    if (how.value==="at") { var d=new Date(time.value).getTime(); return isNaN(d)?null:(v.opened_at&&time.value===localInput(new Date(Date.parse(v.opened_at)+WEEK))?Date.parse(v.opened_at):d-WEEK); }
+    if (f.every(function(x){return x.value==="";})) return null;
+    var n=f.map(function(x){return parseInt(x.value,10)||0;}), ms=((n[0]*24+n[1])*60+n[2])*60000;
+    return how.value==="age" ? Date.now()-ms : Date.now()+ms-WEEK;
+  }
+  function show(){
+    life.classList.toggle("hidden",how.value==="at"); time.classList.toggle("hidden",how.value!=="at"); err.textContent="";
+    var o=opened(), p=parseId(id.value); prev.textContent="";
+    if (o===null) { prev.appendChild(el("span",{"class":"muted",text:"The wipe time is shown here before you save."})); return; }
+    prev.appendChild(el("strong",{text:(p?p+" wipes ":"Wipes ")+at(o+WEEK)}));
+    prev.appendChild(el("div",{"class":"muted",text:"Opened "+at(o)+"."+(how.value!=="at"&&f[0].value>0&&f[2].value===""?" The game only shows whole hours here, so the wipe can be up to an hour "+(how.value==="age"?"earlier.":"later."):"")}));
+  }
+  [id,time].concat(f).forEach(function(x){ x.addEventListener("input",show); }); how.addEventListener("change",show);
+  function save(){
+    var p = id.value.trim()===""?null:parseId(id.value), o=opened();
+    if (id.value.trim()!=="" && !p || !mine && !p) { err.textContent="Write the State ID like this: EU-0 5450"; return; }
+    if (o===null) { err.textContent="Fill in the time."; return; }
+    if (o+WEEK<=Date.now()) { err.textContent="That server has already wiped."; return; }
+    if (o>Date.now()+60000) { err.textContent="That is more than 7 days away. A server lasts 7 days."; return; }
+    var before=S.server; ok.disabled=true;
+    saveServer(p,kind.value,Math.min(o,Date.now()),mine).then(function(){ if (mine) changedServer(before); else { closeModal(); toast(p+" added"); } }).catch(function(e){ ok.disabled=false; err.textContent="Could not save: "+e.message; });
+  }
+  var ok = el("button",{"class":"primary",text:"Save",onclick:save});
+  modal([el("h2",{text:mine?"Our server":"Add server"}),
+    el("label",{"for":"srvId",text:"State ID"+(mine?" (can be empty)":"")}), id,
+    el("p",{"class":"muted",style:"margin:6px 0 0;font-size:12px",text:"Top left on the map, or in State Selection."}),
+    el("label",{"for":"srvKind",text:"Type"}), kind,
+    el("label",{"for":"srvHow",text:"What does the game show?"}), how, life, time,
+    el("p",{"class":"muted",style:"margin:6px 0 0;font-size:12px",text:mine?"Server lifetime is in the main menu, above RUN.":"Lifetime is a column in State Selection."}),
+    prev, err, el("div",{"class":"bar"},[ok,el("button",{text:"Cancel",onclick:closeModal})])]);
+  show();
+}
+function useServer(v){
+  modal([el("h2",{text:"Switch to "+v.id+"?"}),el("p",{text:"The countdown changes for the whole crew. It wipes "+at(Date.parse(v.opened_at)+WEEK)+"."}),
+    el("div",{"class":"bar"},[el("button",{"class":"primary",text:"Use as our server",onclick:function(){ var b=S.server; saveServer(v.id,v.kind,Date.parse(v.opened_at),true).then(function(){ changedServer(b); }).catch(function(e){ closeModal(); toast("Could not save: "+e.message); }); }}),el("button",{text:"Cancel",onclick:closeModal})])]);
+}
+function renderWipes(){
+  var root = document.getElementById("wipes"), now = Date.now(), mine = S.servers.filter(function(v){return v.id===S.server;})[0], left = S.wipeAt?Date.parse(S.wipeAt)-now:0; root.textContent = "";
+  root.appendChild(el("div",{"class":"sec"},[el("div",{"class":"panel"},[el("div",{"class":"srv"},[
+    el("div",{},[el("div",{"class":"muted",text:"Our server"}),el("div",{"class":"big",text:S.server||(S.wipeAt?"No State ID yet":"Not set yet")}),mine&&mine.kind?el("div",{"class":"muted",text:KINDS[mine.kind]}):null]),
+    S.wipeAt?el("div",{},[el("div",{"class":"muted",text:left>0?"Wipes in":"Wiped"}),el("div",{"class":"big"+(left<86400000?" wipe soon":""),text:left>0?span(left):span(-left)+" ago"}),el("div",{"class":"muted",text:at(Date.parse(S.wipeAt))})]):null,
+    el("div",{"class":"bar"},[el("button",{"class":S.wipeAt&&left>0?"":"primary",text:S.wipeAt?"Change server":"Set our server",onclick:function(){ serverDialog(true, left>0?{id:S.server,kind:mine&&mine.kind,opened_at:new Date(Date.parse(S.wipeAt)-WEEK).toISOString()}:null); }}),
+      el("button",{text:"Empty all lists…",onclick:function(){ confirmWipe(S.wipeAt, left>0?S.wipeAt:null); }}),
+      S.canRestore?el("button",{text:"Bring back old lists",onclick:function(){ rpc("restore_wipe",{p_code:S.code}).then(function(){ toast("The old lists are back"); return load(); }).catch(function(e){ toast("Could not undo: "+e.message); }); }}):null])])])]));
+
+  function pick(key,val,label){ return el("button",{"class":FILTER[key]===val?"on":"","aria-pressed":String(FILTER[key]===val),text:label,onclick:function(){ FILTER[key]=val; localStorage.setItem("robrun_"+key,val); renderWipes(); }}); }
+  root.appendChild(el("div",{"class":"sec sechead"},[el("div",{"class":"tabs"},[pick("region","EU","EU"),pick("region","US","US")]),el("div",{"class":"tabs"},[pick("kind","","All types"),pick("kind","V","Veterans"),pick("kind","F","First-Timers")])]));
+  var list = S.servers.filter(function(v){ return v.id.slice(0,2)===FILTER.region && (!FILTER.kind||v.kind===FILTER.kind); }).map(function(v){ return {v:v,o:Date.parse(v.opened_at)}; }).sort(function(a,b){return b.o-a.o;});
+  var live = list.filter(function(x){return x.o+WEEK>now;}), gone = list.filter(function(x){return x.o+WEEK<=now&&x.o+WEEK>now-15*60000;});
+  function name(x){ return el("td",{},[el("strong",{text:x.v.id}),el("div",{"class":"muted",text:(KINDS[x.v.kind]||"Type not set")+(x.v.id===S.server?" · our server":"")})]); }
+  var fresh = el("div",{"class":"panel"},[el("div",{"class":"srv"},[el("h3",{text:"Newest servers"}),el("button",{"class":"rowbtn",text:"Add server",onclick:function(){ serverDialog(false); }})]),
+    live.length?el("table",{},[el("thead",{},[el("tr",{},[el("th",{text:"Server"}),el("th",{text:"Opened"}),el("th",{text:"Wipes in"}),el("th",{"class":"by",text:"Added by"}),el("th",{"aria-label":"Actions"})])]),el("tbody",{},live.map(function(x){ return el("tr",{},[name(x),el("td",{text:span(now-x.o)+" ago"}),el("td",{text:span(x.o+WEEK-now)}),el("td",{"class":"by",text:x.v.by||""}),
+      el("td",{},[x.v.id===S.server?null:el("div",{"class":"bar"},[el("button",{"class":"rowbtn",text:"Use",title:"Use as our server",onclick:function(){ useServer(x.v); }}),el("button",{"class":"rowbtn",text:"Remove",onclick:function(){ rpc("remove_server",{p_code:S.code,p_id:x.v.id}).then(load).then(function(){ toast(x.v.id+" removed","Undo",function(){ saveServer(x.v.id,x.v.kind,x.o,false).catch(function(e){toast("Could not undo: "+e.message);}); }); }).catch(function(e){toast("Could not remove: "+e.message);}); }})])])]); }))])
+      :el("p",{"class":"muted",text:"No servers here yet. Add one you see in State Selection."})]);
+  var wiped = el("div",{"class":"panel"},[el("h3",{text:"Wiped in the last 15 minutes"}),
+    gone.length?el("table",{},[el("tbody",{},gone.map(function(x){ return el("tr",{},[name(x),el("td",{text:span(now-x.o-WEEK)+" ago"})]); }))]):el("p",{"class":"muted",text:"None of the servers in the list."}),
+    el("p",{"class":"muted",text:"A server closes when it wipes. Look under new servers for one to join."})]);
+  var sched = el("div",{"class":"panel"},[el("h3",{text:"Next daily opening"}),el("table",{},[el("tbody",{},["EU","US"].map(function(r){ var t=nextOpening(r); return el("tr",{},[el("td",{},[el("strong",{text:r})]),el("td",{text:at(t)}),el("td",{text:"in "+span(t-now)})]); }))]),
+    el("p",{"class":"muted",text:"More servers open during the day when others fill up. New Veterans servers open about once an hour."})]);
+  var ext = el("p",{"class":"muted",style:"margin-top:14px"},["Only servers the crew has added are shown here. ",el("a",{href:"https://robruntracker.com/",target:"_blank",rel:"noopener",text:"See all servers live on robruntracker.com"})]);
+  root.appendChild(ext); root.appendChild(el("div",{"class":"cols"},[fresh,el("div",{style:"display:grid;gap:14px"},[sched,wiped])]));
+}
+
 
 // ---------- Tools ----------
 // [building, protection without fuses, fuse slots]
@@ -441,8 +528,8 @@ function renderTools(){
   root.appendChild(el("div",{"class":"sec cols"},[raid,el("div",{style:"display:grid;gap:14px"},[barter,noto])]));
   root.appendChild(el("p",{"class":"muted"},["Numbers and item places are from ",el("a",{href:"https://robrun.info/en/",target:"_blank",rel:"noopener",text:"robrun.info"}),", checked 15 December 2026. The game changes often. That site also has a full map and all items."]));
 }
-var TABS = {mine:"tMine",crew:"tCrew",where:"tWhere",tools:"tTools"};
-function tab(t){ S.tab=t; for (var k in TABS) { document.getElementById(k).classList.toggle("hidden",k!==t); document.getElementById(TABS[k]).classList.toggle("on",k===t); } document.getElementById("drop").classList.toggle("hidden",t==="where"||t==="tools"); }
+var TABS = {mine:"tMine",crew:"tCrew",where:"tWhere", wipes:"tWipes",tools:"tTools"};
+function tab(t){ S.tab=t; for (var k in TABS) { document.getElementById(k).classList.toggle("hidden",k!==t); document.getElementById(TABS[k]).classList.toggle("on",k===t); } document.getElementById("drop").classList.toggle("hidden",t==="where"||t==="wipes"||t==="tools"); }
 
 // ---------- Scanning ----------
 // Everything is recognised in a background worker (scan.js), on this PC.
@@ -639,6 +726,7 @@ document.getElementById("logout").onclick = function(){ showLogin(""); };
 document.getElementById("tMine").onclick = function(){ tab("mine"); };
 document.getElementById("tCrew").onclick = function(){ tab("crew"); };
 document.getElementById("tWhere").onclick = function(){ tab("where"); };
+document.getElementById("tWipes").onclick = function(){ tab("wipes"); };
 document.getElementById("tTools").onclick = function(){ tab("tools"); };
 renderTools();
 document.getElementById("scanBtn").onclick = function(){ document.getElementById("file").click(); };
