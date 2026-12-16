@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#121018;--card:#1c1828;--line:#2a2635;--text:#f2eff7;--muted:#a39fb0;--epic:#b794f6;--epicbg:#2a1f45;--epicln:#3a2d5c;--leg:#f5b942;--legbg:#3a2c10;--legln:#5a4518;--ok:#5bd68a;--sellbg:#173524}
+:root{--bg:#121018;--card:#1c1828;--line:#2a2635;--text:#f2eff7;--muted:#a39fb0;--epic:#b794f6;--epicbg:#2a1f45;--epicln:#3a2d5c;--leg:#f5b942;--legbg:#3a2c10;--legln:#5a4518;--ok:#5bd68a;--sellbg:#173524;--mkeep:#3dff8a;--msell:#ff7a1a;--mcheck:#ffffff}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;font-size:14px}
 h1,h2,h3{font-family:'Space Grotesk',sans-serif;margin:0}
@@ -57,6 +57,15 @@ header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:s
 .drop.over{border-color:var(--epic);color:var(--text)}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:20px;z-index:10}
 .modal .box{max-width:560px;max-height:90vh;overflow:auto}
+.modal .box.wide{max-width:980px}
+.shot{margin:12px 0 4px}
+.shot canvas{display:block;max-width:100%;height:auto;border-radius:10px;cursor:zoom-in;background:#0d0b12}
+.shot .bar{margin-bottom:8px}
+.shot .bar .bar{margin:0 8px 0 0}
+.key{display:flex;flex-wrap:wrap;gap:6px 16px}
+.key span{display:flex;align-items:center;gap:7px}
+.key i{font:700 12px/18px Inter,sans-serif;width:18px;text-align:center;border-radius:4px;color:#14101c}
+.key .c i{background:var(--mkeep)}.key .s i{background:var(--msell)}.key .q i{background:var(--mcheck)}
 .found{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
 .found input[type=checkbox]{width:20px;height:20px;flex:none}
 .ready{font-size:12px;font-weight:700;color:#0e2a18;background:var(--ok);border-radius:999px;padding:3px 9px}
@@ -151,6 +160,7 @@ td .bar{gap:6px;justify-content:flex-end}
       <input id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Type an item, for example lighter">
       <div id="findOut" aria-live="polite"></div>
     </div>
+    <div id="marked"></div>
     <div id="sellList"></div>
   </div>
   <div id="where" class="hidden"></div>
@@ -162,7 +172,7 @@ td .bar{gap:6px;justify-content:flex-end}
 <div id="toast" class="toast hidden"></div>
 
 <script src="config.js"></script>
-<script src="scan.js?v=4"></script>
+<script src="scan.js?v=5"></script>
 <script src="items.js?v=1"></script>
 <script>
 "use strict";
@@ -463,6 +473,7 @@ function renderFind(){
 }
 document.getElementById("find").addEventListener("input",renderFind);
 function renderSell(){
+  var kept=S.keeps.map(function(k){return k.id;}).join(); if (kept!==MARKS.keeps) { MARKS.keeps=kept; renderMarked(); }
   var root=document.getElementById("sellList"), open=root.querySelector("details[open]"); root.textContent="";
   var all=S.sell.filter(function(l){return visible(l).length;}).sort(function(a,b){ return (b.name===S.name)-(a.name===S.name) || a.name.localeCompare(b.name); });
   document.getElementById("tSell").textContent = "Sell"+(all.length?" ("+all.reduce(function(t,l){return t+sellCount(visible(l));},0)+")":"");
@@ -650,7 +661,7 @@ function tab(t){ S.tab=t; for (var k in TABS) { document.getElementById(k).class
 var worker = null, jobs = {}, jobId = 0;
 function getWorker(){
   if (worker) return worker;
-  worker = new Worker("scan.js?v=4");
+  worker = new Worker("scan.js?v=5");
   worker.onmessage = function(e){ if (e.data.tick) return autoTick(); var j=jobs[e.data.id]; delete jobs[e.data.id]; if (j) e.data.error ? j[1](new Error(e.data.error)) : j[0](e.data.result); };
   worker.onerror = function(e){ for (var k in jobs) jobs[k][1](new Error(e.message||"The scanner could not start.")); jobs={}; worker=null; };
   return worker;
@@ -663,8 +674,68 @@ function scanFiles(files, after){
   modal([el("h2",{text:"Scanning…"}),el("p",{"class":"muted",id:"scanMsg",text:""})]);
   var shots = [];
   files.reduce(function(p,f,idx){ return p.then(function(){ var m=document.getElementById("scanMsg"); if (m) m.textContent="Looking at screenshot "+(idx+1)+" of "+files.length+"…"; return analyzeFile(f); }).then(function(r){ shots.push(r); }); }, Promise.resolve())
-    .then(function(){ if (after) after(); var c=RobRun.combine(shots); showFound(c.counts, c.repeats, shots.some(function(s){return s.desk;}), c.others); })
+    .then(function(){ return markShots(files,shots); })
+    .then(function(pics){ if (after) after(); if (pics.length) setMarks(pics); var c=RobRun.combine(shots); showFound(c.counts, c.repeats, shots.some(function(s){return s.desk;}), c.others, pics); })
     .catch(function(e){ modal([el("h2",{text:"Scan failed"}),el("p",{text:e.message}),el("button",{text:"Close",onclick:closeModal})]); });
+}
+// ---------- Marked screenshots: green = for a collection, orange = can be sold ----------
+// The pictures stay in this browser. t: when it was taken, b: the picture, m: the items on it (r: place, k: collection item, s: look, q: may be a collection item)
+var MARKS = {list:[], at:0, keeps:""};
+function markShots(files, shots){
+  var near = []; shots.forEach(function(s){ (s.others||[]).forEach(function(o){ if (o.near) near.push(o); }); });
+  return files.reduce(function(p,f,i){ return p.then(function(out){
+    var r=shots[i], v=r.view; if (!v) return out;
+    return createImageBitmap(f).then(function(b){
+      var c=el("canvas",{width:v[2],height:v[3]}), x=b.width/r.w, y=b.height/r.h; c.getContext("2d").drawImage(b,v[0]*x,v[1]*y,v[2]*x,v[3]*y,0,0,v[2],v[3]); b.close();
+      return new Promise(function(res){ c.toBlob(res,"image/jpeg",0.9); });
+    }).then(function(b){
+      function spot(o){ return [o.rect[0]-v[0],o.rect[1]-v[1],o.rect[2],o.rect[3]]; }
+      if (b) out.push({t:f.lastModified,b:b,p:r.p,m:r.items.map(function(o){ return {r:spot(o),k:o.key}; }).concat(r.others.filter(function(o){return !o.leave;}).map(function(o){ return {r:spot(o),s:o.sig,q:o.near||near.some(function(n){return RobRun.alike(n.sig,o.sig)>RobRun.SAME;})?1:0}; }))});
+      return out;
+    }).catch(function(){ return out; }); // a picture that can't be drawn must not stop the scan
+  }); }, Promise.resolve([]));
+}
+function setMarks(list, at){ MARKS.list=list; MARKS.at=at||0; renderMarked(); return idbSet("marked",list).catch(function(){}); }
+function markKind(m){ return m.k ? "c" : keptId(m) ? "" : m.q ? "q" : "s"; }
+function drawMarks(rec){
+  return createImageBitmap(rec.b).then(function(b){
+    var c=el("canvas",{width:b.width,height:b.height,title:"Open in full size"}), g=c.getContext("2d"), css=getComputedStyle(document.documentElement), L=Math.max(3,Math.round(rec.p*0.055)), T=Math.round(rec.p*0.27);
+    var col={c:css.getPropertyValue("--mkeep").trim(),s:css.getPropertyValue("--msell").trim(),q:css.getPropertyValue("--mcheck").trim()}, sign={c:"\u2713",s:"$",q:"?"}, on=rec.m.map(function(m){return {r:m.r,c:markKind(m)};}).filter(function(m){return m.c;});
+    g.drawImage(b,0,0); b.close();
+    g.beginPath(); g.rect(0,0,c.width,c.height); on.forEach(function(m){ g.rect(m.r[0],m.r[1],m.r[2],m.r[3]); }); g.fillStyle="rgba(8,6,14,.62)"; g.fill("evenodd"); // everything else is darker
+    g.font="700 "+Math.round(T*0.8)+"px Inter,sans-serif"; g.textAlign="center"; g.textBaseline="middle";
+    on.forEach(function(m){
+      var x=m.r[0], y=m.r[1], w=m.r[2], h=m.r[3];
+      g.globalAlpha=0.06; g.fillStyle=col[m.c]; g.fillRect(x,y,w,h); g.globalAlpha=1;
+      g.lineWidth=L+2; g.strokeStyle="#0b0911"; g.strokeRect(x+L/2+1,y+L/2+1,w-L-2,h-L-2);
+      g.lineWidth=L; g.strokeStyle=col[m.c]; g.strokeRect(x+L/2+1,y+L/2+1,w-L-2,h-L-2);
+      g.fillRect(x+1,y+1,T,T); g.fillStyle="#14101c"; g.fillText(sign[m.c],x+1+T/2,y+2+T/2);
+    });
+    c.onclick=function(){ c.toBlob(function(b){ var u=URL.createObjectURL(b); window.open(u,"_blank"); setTimeout(function(){ URL.revokeObjectURL(u); },60000); }); };
+    return c;
+  });
+}
+// One picture at a time, with buttons when there are more. get/set: which one is shown.
+function shotView(list, at, moved){
+  var root=el("div",{"class":"shot"}), turn=0;
+  function show(i){
+    at=(i+list.length)%list.length; if (moved) moved(at); var rec=list[at], n={c:0,s:0,q:0}, mine=++turn; rec.m.forEach(function(m){ var k=markKind(m); if (k) n[k]++; });
+    function key(k,sign,text){ return n[k]?el("span",{"class":k},[el("i",{text:sign}),n[k]+" "+text]):null; }
+    drawMarks(rec).then(function(c){
+      if (mine!==turn) return; root.textContent="";
+      root.appendChild(el("div",{"class":"bar"},[
+        list.length>1?el("div",{"class":"bar"},[el("button",{"class":"rowbtn",text:"\u2039","aria-label":"Previous screenshot",onclick:function(){ show(at-1); }}),el("span",{"class":"muted",text:(at+1)+" of "+list.length}),el("button",{"class":"rowbtn",text:"\u203a","aria-label":"Next screenshot",onclick:function(){ show(at+1); }})]):null,
+        el("div",{"class":"key"},[key("c","\u2713","for a collection"),key("s","$","to sell"),key("q","?","check first"),n.c+n.s+n.q?null:el("span",{"class":"muted",text:"Nothing to keep or sell on this one"})])]));
+      root.appendChild(c);
+    }).catch(function(){ root.textContent=""; root.appendChild(el("p",{"class":"muted",text:"This picture could not be shown."})); });
+  }
+  show(at); return root;
+}
+function renderMarked(){
+  var root=document.getElementById("marked"), l=MARKS.list; root.textContent=""; if (!l.length) return;
+  root.appendChild(el("div",{"class":"sec"},[el("div",{"class":"sechead"},[el("h2",{text:"Find them in your storage"}),el("span",{"class":"muted",text:"Screenshots from "+new Date(l[l.length-1].t).toLocaleString([],{dateStyle:"medium",timeStyle:"short"})}),el("button",{"class":"rowbtn",text:"Remove pictures",onclick:function(){ var old=MARKS.list; setMarks([]); toast("Pictures removed","Undo",function(){ setMarks(old); }); }})]),
+    el("p",{"class":"lead muted",text:"Green goes in a collection, orange can be sold. Items with no frame are money, ammo, things you keep, or partly hidden, so keep the mouse off the items when you take the screenshot. Click the picture for full size."}),
+    shotView(l,Math.min(MARKS.at,l.length-1),function(i){ MARKS.at=i; })]));
 }
 // Everything was sold in the game: empty the lists of these members. Wipe, packed crates and money stay as they are.
 function itemTotal(l){ var n=0; for (var k in l.items||{}) n+=l.items[k]; return n; }
@@ -686,7 +757,7 @@ function removeAllDialog(){
     el("button",{"class":"primary",text:"Remove all items",onclick:function(){ var n=rows.filter(function(r){return r.cb.checked;}).map(function(r){return r.name;}); closeModal(); if (n.length) removeAll(n); }}),
     el("button",{text:"Cancel",onclick:closeModal})])]));
 }
-function showFound(found, repeats, desk, others){
+function showFound(found, repeats, desk, others, pics){
   others = (others||[]).filter(function(o){return !keptId(o);});
   var keys = Object.keys(found).sort(function(a,b){return ORDER.indexOf(a)-ORDER.indexOf(b);});
   if (!keys.length && !others.length) return modal([el("h2",{text:"No collection items found"}),el("p",{"class":"muted",text:(desk?"The Collections table only shows what you still need, so it is skipped. Take the screenshot of your bag or storage instead. ":"Make sure the bag or storage grid is fully visible and the screenshot is full size. ")+"You can always add items by hand."}),el("button",{text:"Close",onclick:closeModal})]);
@@ -695,15 +766,16 @@ function showFound(found, repeats, desk, others){
     var num = el("input",{type:"number",min:"1",max:"99",value:String(found[k]),style:"width:64px","aria-label":"How many "+NAMES[k]});
     return {k:k,cb:cb,num:num,row:el("div",{"class":"found"},[cb,ico(k),el("div",{style:"flex:1"},[NAMES[k],el("div",{"class":"need",text:"you have "+(S.mine[k]||0)+" now"})]),num])};
   });
-  modal([el("h2",{text:"Found "+keys.length+" collection item"+(keys.length===1?"":"s")}),
+  modal([el("h2",{text:"Found "+keys.length+" collection item"+(keys.length===1?"":"s")}), pics&&pics.length?shotView(pics,0):null,
     !keys.length?null:el("p",{"class":"muted",text:"Untick anything that is wrong. Ticked items are set to at least this number."+(repeats?" Items that are on more than one screenshot of the same storage are counted once.":"")})]
     .concat(rows.map(function(r){return r.row;}))
-    .concat(others.length?[el("h3",{style:"margin-top:18px",text:sellCount(others)+" to sell"}),el("p",{"class":"muted",text:"These are in no collection. They go on your sell list."}),el("div",{"class":"thumbs"},others.map(sellPic))]:[])
+    .concat(others.length?[el("h3",{style:"margin-top:18px",text:sellCount(others)+" to sell"}),el("p",{"class":"muted",text:"These are in no collection. They go on your sell list, and the marked screenshots are there too."}),el("div",{"class":"thumbs"},others.map(sellPic))]:[])
     .concat([el("div",{"class":"bar",style:"margin-top:16px"},[
       el("button",{"class":"primary",text:"Add to my list",onclick:function(){ rows.forEach(function(r){ if(r.cb.checked){ var n=parseInt(r.num.value,10)||1; if(n>(S.mine[r.k]||0)) change(r.k,n-(S.mine[r.k]||0));} }); closeModal(); render(); flush().then(function(){ return addSell(others); }); toast("List updated"); }}),
       el("button",{text:"Cancel",onclick:closeModal})])]));
+  if (pics&&pics.length) document.getElementById("modalBox").classList.add("wide");
 }
-function modal(kids){ var b=document.getElementById("modalBox"); b.textContent=""; kids.forEach(function(k){if(k)b.appendChild(k);}); document.getElementById("modal").classList.remove("hidden"); }
+function modal(kids){ var b=document.getElementById("modalBox"); b.classList.remove("wide"); b.textContent=""; kids.forEach(function(k){if(k)b.appendChild(k);}); document.getElementById("modal").classList.remove("hidden"); }
 function closeModal(){ document.getElementById("modal").classList.add("hidden"); }
 
 
@@ -761,7 +833,9 @@ function autoTick(){
       if (!fresh.length) return;
       return idbGet("group").then(function(g){
         g = g || [];
-        return fresh.reduce(function(p,f){ return p.then(function(){ return analyzeFile(f); }).then(function(r){ if (g.length && f.lastModified-g[g.length-1].t > GROUP_GAP) g=[]; g.push({t:f.lastModified,r:r}); }, function(){}); }, Promise.resolve()).then(function(){
+        var sf=[], sr=[], cut=g.length && fresh[0].lastModified-g[g.length-1].t > GROUP_GAP;
+        return fresh.reduce(function(p,f){ return p.then(function(){ return analyzeFile(f); }).then(function(r){ if (sf.length && f.lastModified-sf[sf.length-1].lastModified > GROUP_GAP) { sf=[]; sr=[]; cut=true; } sf.push(f); sr.push(r); if (g.length && f.lastModified-g[g.length-1].t > GROUP_GAP) g=[]; g.push({t:f.lastModified,r:r}); }, function(){}); }, Promise.resolve()).then(function(){ return markShots(sf,sr); }).then(function(pics){
+          if (pics.length) { var ml=(cut?[]:MARKS.list).concat(pics).slice(-40); setMarks(ml, ml.length-pics.length); } // show the newest
           g = g.slice(-40); localStorage.setItem("robrun_lastscan", String(fresh[fresh.length-1].lastModified));
           return idbSet("group",g).then(function(){ return S.saveTimer||S.sending ? flush() : load(); }).then(function(){
             // pictures from before you packed a set (or pressed minus) show items you no longer have
@@ -840,7 +914,8 @@ function enter(){
   clearTimeout(S.saveTimer); S.code = code; S.name = name; S.mine = {}; S.saveTimer = null; S.pending = {}; S.sending = null;
   document.getElementById("enter").disabled = true;
   rpc("get_crew",{p_code:code}).then(function(d){
-    if (localStorage.getItem("robrun_name") !== name) { localStorage.removeItem("robrun_minus"); idbSet("group",[]).catch(function(){}); }
+    if (localStorage.getItem("robrun_name") !== name) { localStorage.removeItem("robrun_minus"); idbSet("group",[]).catch(function(){}); setMarks([]); }
+    else idbGet("marked").then(function(l){ if (l&&l.length&&!MARKS.list.length) { MARKS.list=l; renderMarked(); } }).catch(function(){});
     localStorage.setItem("robrun_code",code); localStorage.setItem("robrun_name",name);
     useLists(d); sellSync(d).then(function(){ renderSell(); renderMine(); renderCrew(); });
     if (!S.lists.some(function(r){return r.name===name;})) { var c={}; c[name]={}; rpc("change_items",{p_code:code,p_changes:c,p_pack:false}).then(load).catch(function(){}); }

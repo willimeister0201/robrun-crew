@@ -170,15 +170,26 @@
     });
     return res;
   }
-  // The description box beside the mouse: [x0, y0, x1, y1]
-  function tooltips(im, bl, p) {
-    return bl.filter(function (b) { return Math.abs(b.w / p - 4.62) < 0.14 && b.h > 0.45 * p && b.h < 0.95 * p; }).map(function (b) {
-      var x = b.x + Math.round(0.12 * p), y = b.y + b.h + Math.round(0.1 * p), c = medians(im, x, x + 3, y, y + 3), off = 0;
-      while (y < im.height - 4 && off < 4) { y++; off = apart(medians(im, x, x + 3, y, y + 1), c) > 60 ? off + 1 : 0; }
-      return [b.x, b.y, b.x + b.w, y - off];
-    });
+  // The description box beside the mouse: [x0, y0, x1, y1]. Below its coloured title it always has the same flat grey and the same width.
+  function tooltips(im, p) {
+    var W = im.width, d = im.data, found = [];
+    for (var y = Math.round(0.1 * im.height); y < 0.9 * im.height; y++) for (var x = 0, s = 0; x <= W; x++) {
+      var k = (y * W + x) * 4; if (x < W && Math.abs(d[k] - 59) <= 9 && Math.abs(d[k + 1] - 60) <= 9 && Math.abs(d[k + 2] - 55) <= 9) continue;
+      if (Math.abs((x - s) / p - 4.62) < 0.3) { var t = found.filter(function (f) { return Math.abs(f.x0 - s) < 0.2 * p; })[0]; if (!t) found.push(t = { x0: s, x1: x, y0: y, n: 0 }); t.n++; t.y1 = y; t.x0 = Math.min(t.x0, s); t.x1 = Math.max(t.x1, x); }
+      s = x + 1;
+    }
+    return found.filter(function (t) { return t.n > 0.12 * p; }).map(function (t) { return [t.x0, t.y0 - Math.round(0.75 * p), t.x1, t.y1 + 2]; });
   }
-  function findAll(im, side, bl, tips, p) {
+  // A square you have not unlocked: a thin X in the middle and nothing around it. On a bright background it looks like an item.
+  function locked(im, x, y, p) {
+    var lum = function (a, b) { var k = (Math.round(b) * im.width + Math.round(a)) * 4; return im.data[k] + im.data[k + 1] + im.data[k + 2]; }, d = [], i, j;
+    var top = function (a, b) { var m = 0; for (var g = -1; g < 2; g++) for (var h = -1; h < 2; h++) m = Math.max(m, lum(a + g, b + h)); return m; };
+    for (j = Math.round(0.1 * p); j < 0.9 * p; j++) for (i = Math.round(0.1 * p); i < 0.9 * p; i++) if (i < 0.24 * p || i > 0.76 * p || j < 0.24 * p || j > 0.76 * p) d.push(Math.max(Math.abs(lum(x + i + 2, y + j) - lum(x + i, y + j)), Math.abs(lum(x + i, y + j + 2) - lum(x + i, y + j))));
+    d.sort(function (a, b) { return a - b; }); if (d[Math.floor(d.length * 0.97)] > 14) return false;
+    var cx = x + p / 2, cy = y + p / 2;
+    return [[1, 1], [1, -1], [-1, 1], [-1, -1]].every(function (s) { return [0.08, 0.12, 0.16].every(function (r) { return top(cx + s[0] * r * p, cy + s[1] * r * p) - Math.max(top(cx + s[0] * r * p * 1.4, cy), top(cx, cy + s[1] * r * p * 1.4)) > -60; }); });
+  }
+  function findAll(im, side, bl, tips, p, lime) {
     var X = im.width - LAYOUT[side] * p, Y = 0.4947 * im.height - 4.5 * p, sx = 0, sy = 0, cy = 0, n = 0, c, r, k;
     bl.forEach(function (b) {
       var q = (b.x - X) / p, w = (b.w + 2) / p; if (q < -0.1 || q > 5.1 || Math.abs(q - Math.round(q)) > 0.09 || w > 4.1 || Math.abs(w - Math.round(w)) > 0.06 || b.y < Y - 0.1 * p || b.y + b.h > Y + 9.1 * p) return;
@@ -192,7 +203,20 @@
       var v = [], x1 = Math.round(x + p - 6 * u), y1 = Math.round(y + p - 6 * u); for (var j = Math.round(y + 6 * u); j < y1; j++) for (var i = Math.round(x + 6 * u); i < x1; i++) { k = (j * im.width + i) * 4; v.push(im.data[k] + im.data[k + 1] + im.data[k + 2]); }
       v.sort(function (a, b) { return a - b; });
       var hid = tips.some(function (t) { return t[0] < x + 0.9 * p && t[2] > x + 0.1 * p && t[1] < y + 0.9 * p && t[3] > y + 0.1 * p; });
-      cells[id(c, r)] = { c: c, r: r, x: x, y: y, on: !hid && v[Math.floor(v.length * 0.995)] - v[Math.floor(v.length * 0.005)] > 130, hid: hid, g: 0 };
+      cells[id(c, r)] = { c: c, r: r, x: x, y: y, on: !hid && v[Math.floor(v.length * 0.995)] - v[Math.floor(v.length * 0.005)] > 130 && !locked(im, x, y, p), hid: hid, g: 0 };
+    }
+    // The Trunk / Cargo buttons above a car's storage are not items. The chosen one is bright lime.
+    for (r = -1; r < 10; r++) for (c = 0; c < 6; c++) {
+      var e = cells[id(c, r)], t = 0; if (!e) continue;
+      for (j = Math.round(e.y); j < e.y + p - 1; j++) for (i = Math.round(e.x); i < e.x + p - 1; i++) t += lime[j * im.width + i];
+      if (t > 0.3 * p * p) for (k = 0; k < 6; k++) if (cells[id(k, r)]) cells[id(k, r)].on = false;
+    }
+    // Is the line between a square and its neighbour behind the description box, or does the item go on behind it?
+    function cut(a, dc, dr) {
+      var b = cells[id(a.c + dc, a.r + dr)]; if (!b || !b.hid) return false;
+      var x = a.x + (dc > 0 ? p : 0), y = a.y + (dr > 0 ? p : 0), m = 7 * u, q = dc ? [x - m, a.y, x + m, a.y + p] : [a.x, y - m, a.x + p, y + m];
+      if (tips.some(function (t) { return t[0] < q[2] && t[2] > q[0] && t[1] < q[3] && t[3] > q[1]; })) return true;
+      var f = dc + dr > 0 ? a : b; return border(im, f.x, f.y, p, !!dc) < 24;
     }
     // Join the squares that belong to the same item
     var list = Object.keys(cells).map(function (q) { return cells[q]; }), par = list.map(function (_, i) { return i; }), bad = {};
@@ -208,7 +232,7 @@
     Object.keys(groups).forEach(function (g) {
       var m = groups[g], c0 = 99, c1 = -99, r0 = 99, r1 = -99; m.forEach(function (a) { c0 = Math.min(c0, a.c); c1 = Math.max(c1, a.c); r0 = Math.min(r0, a.r); r1 = Math.max(r1, a.r); });
       var w = c1 - c0 + 1, h = r1 - r0 + 1; if (w * h !== m.length || w > 5 || h > 3 || m.some(function (a) { return bad[a.i]; })) { hidden += m.length; return; }
-      out.push({ c: c0, r: r0, w: w, h: h, x: X + c0 * p, y: Y + r0 * p });
+      out.push({ c: c0, r: r0, w: w, h: h, x: X + c0 * p, y: Y + r0 * p, cut: m.some(function (a) { return cut(a, 1, 0) || cut(a, -1, 0) || cut(a, 0, 1) || cut(a, 0, -1); }) });
     });
     return { side: side, x: X, y: Y, items: out, hidden: hidden };
   }
@@ -229,6 +253,8 @@
     var s = 0, v = 0, w = 0; for (i = 0; i < n; i++) { s += (x[i] - m[0]) * (y[i] - m[1]); v += (x[i] - m[0]) * (x[i] - m[0]); w += (y[i] - m[1]) * (y[i] - m[1]); }
     return v && w ? s / Math.sqrt(v * w) : 0;
   }
+
+  function leave(sig) { return LEAVE.some(function (q) { return alike(q, sig) > 0.82; }); }
 
   function Scanner(icons) { this.icons = icons; this.cache = {}; this.fg = {}; }
   // Which pixels of the reference icon are the item itself (the rest is dark background)
@@ -322,8 +348,8 @@
     // The Collections table shows what you still NEED (0/1), not what you own. Its selected tab is a small bright green button.
     out.desk = blobs(m.T, W, H, 0.07 * H, 0.03 * H).some(function (b) { var q = b.w / b.h; return b.w < 0.14 * H && q > 1.8 && q < 3 && b.a / (b.w * b.h) > 0.6 && b.y < 0.35 * H && b.x < 0.56 * W; });
     if (!p) return out;
-    out.p = p; out.others = []; out.hidden = 0; out.full = {};
-    var green = blobs(m.G, W, H, minW, minH), tips = tooltips(im, bl.concat(green), p), all = ["box", "bag"].map(function (s) { return out.desk && s === "box" ? null : findAll(im, s, bl.concat(green), tips, p); });
+    out.p = p; out.others = []; out.hidden = 0; out.full = {}; out.w = W; out.h = H;
+    var green = blobs(m.G, W, H, minW, minH), tips = tooltips(im, p), all = ["box", "bag"].map(function (s) { return out.desk && s === "box" ? null : findAll(im, s, bl.concat(green), tips, p, m.T); });
     function looks(g) {
       // What every square looks like (5x5 colours), used to line up two screenshots of the same storage
       var cells = {}, u = p / CELL, top = 0.174 * H, bot = 0.815 * H;
@@ -367,9 +393,18 @@
         if (r && r.score >= MIN_SCORE && r.margin >= MIN_MARGIN && r.tint <= MAX_TINT) { // a collectible the first look missed
           out.items.push({ tint: r.tint, key: r.key, count: readCount(roi), score: Math.round(r.score * 100) / 100, margin: Math.round(r.margin * 100) / 100, grid: gi, c: c, r: q, w: i.w, h: i.h, rect: [Math.round(x), Math.round(y), Math.round(w), Math.round(h)] }); return;
         }
+        if (i.cut) { out.hidden++; return; } // partly behind the description box: it could be anything
         out.others.push({ side: g.side, grid: gi, c: c, r: q, w: i.w, h: i.h, cls: cls, count: readCount(roi), rect: [Math.round(x), Math.round(y), Math.round(w), Math.round(h)], sig: signature(im, x, y, i.w, i.h, p), near: r && r.score >= 0.64 && r.tint <= 0.13 ? r.key : null, score: r ? Math.round(r.score * 100) / 100 : 0 });
+        var last = out.others[out.others.length - 1]; last.leave = leave(last.sig);
       });
     });
+    // The part of the screenshot with the storage and the bag: [x, y, w, h]
+    var see = out.items.concat(out.others).map(function (i) { return [i.rect[0], i.rect[1], i.rect[0] + i.rect[2], i.rect[1] + i.rect[3]]; });
+    if (see.length) {
+      all.forEach(function (g) { if (g) see.push([g.x, 0.4947 * H - 4.56 * p, g.x + 6 * p, 0.4947 * H + 4.56 * p]); });
+      var lo = function (k) { return Math.max(0, Math.round(Math.min.apply(null, see.map(function (v) { return v[k]; })) - 0.3 * p)); }, hi = function (k, m) { return Math.min(m, Math.round(Math.max.apply(null, see.map(function (v) { return v[k]; })) + 0.3 * p)); };
+      out.view = [lo(0), lo(1), hi(2, W) - lo(0), hi(3, H) - lo(1)];
+    }
     return out;
   };
 
@@ -424,7 +459,7 @@
     var counts = {}; function add(k, n) { counts[k] = Math.min(99, (counts[k] || 0) + n); }
     boxes.forEach(function (B) { for (var id in B.items) add(B.items[id].key, B.items[id].count); });
     (bag || []).forEach(function (B) { for (var id in B.items) add(B.items[id].key, B.items[id].count); });
-    var others = []; kinds.forEach(function (o, i) { var n = counts["?" + i]; delete counts["?" + i]; if (n && !LEAVE.some(function (q) { return alike(q, o.sig) > 0.82; })) others.push({ s: o.sig, n: n, i: o.img || "", c: o.cls || "", k: o.near || "" }); });
+    var others = []; kinds.forEach(function (o, i) { var n = counts["?" + i]; delete counts["?" + i]; if (n && !leave(o.sig)) others.push({ s: o.sig, n: n, i: o.img || "", c: o.cls || "", k: o.near || "" }); });
     return { counts: counts, others: others, boxes: boxes.length, repeats: repeats };
   }
 
