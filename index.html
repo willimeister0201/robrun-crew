@@ -40,7 +40,7 @@ header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:s
 .set.L .sethead h3{color:var(--leg)}
 .prog{font-size:12px;color:var(--muted)}
 .item{display:flex;align-items:center;gap:10px}
-.ico{width:40px;height:40px;flex:none;border-radius:8px;border:1px solid var(--epicln);background:#1c1c1e url(icons.png) no-repeat;background-size:320px 320px}
+.ico{width:50px;height:50px;flex:none;border-radius:8px;border:1px solid var(--epicln);background:#1c1c1e url(symbols.webp) no-repeat;background-size:384px 384px}
 .L .ico,.ico.L{border-color:var(--legln)}
 .item .name{flex:1;line-height:1.25}
 .item.have .name{color:var(--ok)}
@@ -208,7 +208,7 @@ var LOOT_BONUS = [0,10,20,35,50], CARGO_BONUS = [0,5,10,15,25];
 function level(){ return Math.min(5,Math.max(1,+localStorage.getItem("robrun_level")||1)); }
 function cratePay(r){ return CRATE[r]*(100+CARGO_BONUS[level()-1])/100; }
 function placesOf(k){ return PLACES.filter(function(p){return p[2].indexOf(k)>=0;}).map(function(p){return p[0];}); }
-function pos(k){var i=ORDER.indexOf(k);return (-(i%8)*40)+"px "+(-Math.floor(i/8)*40)+"px";}
+function pos(k){var i=ORDER.indexOf(k);return (-(i%8)*48)+"px "+(-Math.floor(i/8)*48)+"px";}
 function rar(k){return ORDER.indexOf(k)<29?"E":"L";}
 function money(n){return "$"+n.toLocaleString("en-US");}
 function el(tag,attrs,kids){var e=document.createElement(tag);for(var a in attrs||{}){if(a==="text")e.textContent=attrs[a];else if(a==="style")e.style.cssText=attrs[a];else if(a.slice(0,2)==="on")e.addEventListener(a.slice(2),attrs[a]);else e.setAttribute(a,attrs[a]);}(kids||[]).forEach(function(k){if(k)e.appendChild(typeof k==="string"?document.createTextNode(k):k);});return e;}
