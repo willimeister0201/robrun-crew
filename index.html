@@ -113,6 +113,9 @@ th{font-size:12px;color:var(--muted);font-weight:500}
 .modal select{width:100%}
 td .bar{gap:6px;justify-content:flex-end}
 @media(max-width:560px){.by{display:none}}
+.foot{margin:34px 0 10px;font-size:12px}
+.scroll{overflow-x:auto}
+.bring{font-size:13px}
 .money{display:flex;flex-wrap:wrap;gap:14px 34px;align-items:flex-end}
 .hidden{display:none!important}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#2d2840;padding:10px 16px;border-radius:10px;z-index:20}
@@ -166,6 +169,7 @@ td .bar{gap:6px;justify-content:flex-end}
   <div id="where" class="hidden"></div>
   <div id="wipes" class="hidden"></div>
   <div id="tools" class="hidden"></div>
+  <p class="muted foot">Servers, prices, heists and weapons come from <a href="https://metaforge.app/rob-run" target="_blank" rel="noopener">metaforge.app</a></p>
 </div>
 
 <div id="modal" class="modal hidden"><div class="box" id="modalBox"></div></div>
@@ -229,6 +233,7 @@ function rpc(fn, body){
     var db = JSON.parse(localStorage.getItem("robrun_mock") || "{}");
     var names = Object.keys(db).filter(function(n){return n[0]!=="_";}).sort();
     if (fn === "get_lists") return Promise.resolve(names.map(function(n){return {name:n,items:db[n].items};}));
+    if (fn === "get_game") return Promise.resolve(window.ROBRUN_TESTGAME||null);
     if (fn === "get_crew") return Promise.resolve({discord:!!db._d, wipe_at:db._w||null, can_restore:!!db._b, packs:db._p||[], server:db._s||null, servers:db._v||[], lists:names.map(function(n){return {name:n,items:db[n].items,packed_at:db[n].p||null};})});
     if (fn === "set_discord") { db._d = body.p_url; localStorage.setItem("robrun_mock", JSON.stringify(db)); return Promise.resolve(null); }
     var put = function(){ localStorage.setItem("robrun_mock", JSON.stringify(db)); return Promise.resolve(null); };
@@ -276,6 +281,39 @@ function flush(){
 }
 function change(k,d){ S.pending[k]=(S.pending[k]||0)+d; S.mine[k]=Math.max(0,Math.min(99,(S.mine[k]||0)+d)); var me=S.lists.filter(function(r){return r.name===S.name;})[0]; if(me) me.items=Object.assign({},S.mine); }
 function setCount(k,n){ n=Math.max(0,Math.min(99,n)); var d=n-(S.mine[k]||0); if(!d) return; if(d<0){ S.packedAt=Date.now(); localStorage.setItem("robrun_minus",String(S.packedAt)); } change(k,d); render(); clearTimeout(S.saveTimer); S.saveTimer=setTimeout(flush,600); }
+
+// ---------- Game data from metaforge.app, stored in our database so the whole crew shares one copy ----------
+var WORLD = {servers:[], by:{}, status:null, players:null, fixed:null, asked:0, more:25};
+var RARN = {6:"X",5:"L",4:"E",2:"U",1:"C"}, POP = ["Low","Medium","Large"];
+function apos(t){ return String(t).replace(/[\u2018\u2019]/g,"'"); }
+function useFixed(d){ // items, heists and weapons: changes only when the game does
+  WORLD.fixed = d; if (d && d.items) FIND = mergePrices(d.items);
+}
+function loadGame(again){
+  WORLD.asked = Date.now(); var have = null; try { have = JSON.parse(localStorage.getItem("robrun_game")||"null"); } catch(e){}
+  if (have && !WORLD.fixed) useFixed(have.d);
+  return rpc("get_game",{p_code:S.code,p_have:have?have.at:null}).then(function(g){
+    if (!g) return;
+    if (g.fixed) { useFixed(g.fixed); try { localStorage.setItem("robrun_game",JSON.stringify({at:g.fixed_at,d:g.fixed})); } catch(e){} }
+    WORLD.status = g.status; WORLD.players = g.players; WORLD.by = {};
+    WORLD.servers = (g.servers||[]).map(function(r){ return WORLD.by[r[0]] = {id:r[0],kind:r[1],name:r[2],opened_at:new Date(r[3]*1000).toISOString(),pop:r[4],closed:r[5]?r[5]*1000:0,live:true}; });
+    renderWipes(); renderWhere(); if (g.fixed) { renderTools(); renderFind(); }
+    if (!again && (!g.status || Date.parse(g.now)-Date.parse(g.status.at)>90000)) setTimeout(function(){ loadGame(true).catch(function(){}); },6000); // the first visit in a while starts a new fetch, so look again
+  });
+}
+function gameTimer(){ if (!document.hidden && S.tab==="wipes" && !document.getElementById("app").classList.contains("hidden") && Date.now()-WORLD.asked>55000) loadGame().catch(function(){}); }
+setInterval(gameTimer,10000); document.addEventListener("visibilitychange",gameTimer);
+function mergePrices(items){ // [name, rarity 1-6, price, category]
+  var out = ITEMS.map(function(i){ return {name:i[0],r:i[1],p:i[2],gear:i[3],key:KEY_OF[i[0].toLowerCase()]}; }), at = {}, seen = {};
+  function id(n,r){ return apos(n).toLowerCase()+"|"+r; }
+  out.forEach(function(o,n){ at[id(o.name,o.r)]=n; });
+  items.forEach(function(i){ var k=id(i[0],RARN[i[1]]||""); (seen[k]=seen[k]||{i:i,p:[]}); if (i[2]) seen[k].p.push(i[2]); });
+  for (var k in seen) { var s=seen[k], i=s.i; if (!s.p.length) continue;
+    if (at[k]!==undefined) { if (s.p.indexOf(out[at[k]].p)<0) out[at[k]].p=Math.min.apply(null,s.p); }
+    else out.push({name:apos(i[0]),r:RARN[i[1]]||"",p:Math.min.apply(null,s.p),gear:i[3]==="valuables"||i[3]==="drugs"?0:1,key:KEY_OF[apos(i[0]).toLowerCase()]}); }
+  var priced={}; out.forEach(function(o){ if (o.p) priced[apos(o.name).toLowerCase()]=1; });
+  return out.filter(function(o){ return o.p || !priced[apos(o.name).toLowerCase()]; }); // an entry without a price is no help when there is one with
+}
 
 // ---------- Ready sets ----------
 function crewCount(k){ return S.lists.reduce(function(a,l){return a+((l.items||{})[k]||0);},0); }
@@ -505,11 +543,28 @@ function renderWhere(){
   function line(k){ return el("div",{"class":"item"},[ico(k),el("div",{"class":"name"},[NAMES[k]+(SHOP[k]?" ("+SHOP[k]+")":""),why(k)])]); }
   var close = open.filter(function(o){return o.miss.length===1&&o.miss[0][1]===1&&!o.again;});
   if (close.length) root.appendChild(el("div",{"class":"sec"},[el("h2",{text:"One item away"}),el("p",{"class":"lead muted",text:"The crew has everything else for these sets."}),el("div",{"class":"grid"},close.map(function(o){ var k=o.miss[0][0], pl=placesOf(k); return el("div",{"class":"set "+o.r},[el("div",{"class":"sethead"},[el("h3",{text:setName(o.r,o.i)}),el("div",{"class":"prog",text:money(cratePay(o.r))})]),el("div",{"class":"item"},[ico(k),el("div",{"class":"name"},[NAMES[k],el("div",{"class":"need",text:pl.length?pl.join(", "):"Can turn up in any safe or cabinet"})])])]); }))]));
-  var ranked = PLACES.map(function(p){ var ks=p[2].filter(function(k){return needBy[k];}).sort(function(a,b){return worth(b)-worth(a);}); return {p:p,ks:ks,w:ks.reduce(function(a,k){return a+worth(k);},0)}; }).filter(function(x){return x.ks.length;}).sort(function(a,b){return b.w-a.w;});
+  var places = PLACES.map(function(p){ return p.slice(); }), heists = WORLD.fixed&&WORLD.fixed.heists||[];
+  heists.forEach(function(x){ // places that the game data knows more about
+    var ks=x.items.map(function(n){return KEY_OF[apos(n).toLowerCase()];}).filter(Boolean), p=places.filter(function(p){return AT[p[0]]&&AT[p[0]].test(x.name);})[0];
+    if (!p&&ks.length) places.push(p=[x.name,"",[]]); if (!p) return;
+    p[2]=p[2].concat(ks.filter(function(k){return p[2].indexOf(k)<0;})); p[3]=(p[3]||[]).concat(x);
+  });
+  var ranked = places.map(function(p){ var ks=p[2].filter(function(k){return needBy[k];}).sort(function(a,b){return worth(b)-worth(a);}); return {p:p,ks:ks,w:ks.reduce(function(a,k){return a+worth(k);},0)}; }).filter(function(x){return x.ks.length;}).sort(function(a,b){return b.w-a.w;});
   root.appendChild(el("div",{"class":"sec"},[el("h2",{text:"Best places right now"}),el("p",{"class":"lead muted",text:"Sorted by what the crew is missing. The first places bring you closest to the most valuable crates. Items can appear there, but it is never certain."}),
-    el("div",{"class":"grid"},ranked.map(function(x,n){ return el("div",{"class":"panel place"+(n===0?" top":"")},[el("div",{},[el("h3",{text:x.p[0]}),el("div",{"class":"muted",text:x.p[1]})])].concat(x.ks.map(line))); }))]));
+    el("div",{"class":"grid"},ranked.map(function(x,n){ return el("div",{"class":"panel place"+(n===0?" top":"")},[el("div",{},[el("h3",{text:x.p[0]}),el("div",{"class":"muted",text:x.p[1]}),x.p[3]?bring(x.p):null])].concat(x.ks.map(line))); }))]));
   var any = ORDER.filter(function(k){return needBy[k]&&!placesOf(k).length;}).sort(function(a,b){return worth(b)-worth(a);});
   root.appendChild(el("div",{"class":"sec"},[el("h2",{text:"Can turn up anywhere"}),el("p",{"class":"lead muted",text:"These have no known fixed place. Look in safes and cabinets wherever you are, and don't sell them."}),el("div",{"class":"grid"},any.map(line))]));
+  if (heists.length) root.appendChild(el("div",{"class":"sec"},[el("h2",{text:"All heists"}),el("p",{"class":"lead muted",text:"Sorted by what is always there. Values are the Fence's lowest price. Time is how long all safes and boxes take to open."}),
+    el("div",{"class":"panel scroll"},[el("table",{},[el("thead",{},[el("tr",{},["Place","Always there","Best extra find","Time","Bring"].map(function(t){return el("th",{text:t});}))]),el("tbody",{},heists.slice().sort(function(a,b){return b.fixed[1]-a.fixed[1];}).map(function(x){ return el("tr",{},[el("td",{},[el("strong",{text:x.name})]),el("td",{text:range(x.fixed)}),el("td",{text:x.finds>0?"up to "+money(x.finds):"–"}),el("td",{text:clock(x.sec)}),el("td",{text:gear(x)||"Nothing"})]); }))])])]));
+}
+// Which heists in the game data belong to each place above
+var AT = {"Grand Hotel":/^Grand Hotel/,"Jewelry Stores":/^Jewelry Store/,"Electronics Stores":/^Electronics Store/,"Gun Shops":/^Gun Shop/,"Equipment Stores":/^Equipment Store/,"Pharmacies":/^Pharmacy/,"Gas Station":/^Gas Station/,"Loraine Hills houses":/^(Noble|Elite Cottage|Cottage No\. [45])/,"Seasons and Reef Hotels":/^(Seasons|Reef) Hotel/,"Strip Club":/^Strip Club/,"Art Gallery":/^Art Gallery/};
+function range(v){ return v[0]===v[1]?money(v[0]):money(v[0])+" to "+money(v[1]); }
+function clock(s){ return Math.floor(s/60)+":"+("0"+Math.round(s%60)).slice(-2); }
+function gear(x){ return x.gear.map(function(g){ return g[0]+(g[3]==="key"&&RAR[RARN[g[1]]]?" ("+RAR[RARN[g[1]]].toLowerCase()+")":""); }).join(", "); }
+function bring(p){ // one line when every branch needs the same, else one line for each
+  var l=p[3], same=l.every(function(x){return gear(x)===gear(l[0]);});
+  return el("div",{"class":"muted bring"},(same?[l[0]]:l).map(function(x){ return el("div",{text:(same?"":x.name.replace(/^.* Store\W+|^Pharmacy\W+|^Gun Shop\W+/,"")+": ")+(gear(x)?"Bring "+gear(x):"No tools needed")}); }));
 }
 
 // ---------- Wipe ----------
@@ -557,18 +612,20 @@ function serverDialog(mine, v){
   var time = el("input",{type:"datetime-local",id:"srvAt","aria-label":"Wipe time, your local time",style:"margin-top:10px"});
   var prev = el("div",{"class":"preview","aria-live":"polite"}), err = el("div",{"class":"err"});
   if (v.opened_at) { how.value="at"; time.value=localInput(new Date(Date.parse(v.opened_at)+WEEK)); }
-  function opened(){ // when the server opened, or null while the form is not complete
+  function known(){ var p=parseId(id.value), k=p&&WORLD.by[p]; return k&&!k.closed ? k : null; } // MetaForge knows when it opened
+  function opened(){ if (known()) return Date.parse(known().opened_at); // when the server opened, or null while the form is not complete
     if (how.value==="at") { var d=new Date(time.value).getTime(); return isNaN(d)?null:(v.opened_at&&time.value===localInput(new Date(Date.parse(v.opened_at)+WEEK))?Date.parse(v.opened_at):d-WEEK); }
     if (f.every(function(x){return x.value==="";})) return null;
     var n=f.map(function(x){return parseInt(x.value,10)||0;}), ms=((n[0]*24+n[1])*60+n[2])*60000;
     return how.value==="age" ? Date.now()-ms : Date.now()+ms-WEEK;
   }
   function show(){
+    var k=known(); when.classList.toggle("hidden",!!k); if (k) kind.value=k.kind;
     life.classList.toggle("hidden",how.value==="at"); time.classList.toggle("hidden",how.value!=="at"); err.textContent="";
     var o=opened(), p=parseId(id.value); prev.textContent="";
     if (o===null) { prev.appendChild(el("span",{"class":"muted",text:"The wipe time is shown here before you save."})); return; }
     prev.appendChild(el("strong",{text:(p?p+" wipes ":"Wipes ")+at(o+WEEK)}));
-    prev.appendChild(el("div",{"class":"muted",text:"Opened "+at(o)+"."+(how.value!=="at"&&f[0].value>0&&f[2].value===""?" The game only shows whole hours here, so the wipe can be up to an hour "+(how.value==="age"?"earlier.":"later."):"")}));
+    prev.appendChild(el("div",{"class":"muted",text:"Opened "+at(o)+"."+(k?" "+k.name+", found in the server list.":how.value!=="at"&&f[0].value>0&&f[2].value===""?" The game only shows whole hours here, so the wipe can be up to an hour "+(how.value==="age"?"earlier.":"later."):"")}));
   }
   [id,time].concat(f).forEach(function(x){ x.addEventListener("input",show); }); how.addEventListener("change",show);
   function save(){
@@ -581,13 +638,13 @@ function serverDialog(mine, v){
     saveServer(p,kind.value,Math.min(o,Date.now()),mine).then(function(){ if (mine) changedServer(before); else { closeModal(); toast(p+" added"); } }).catch(function(e){ ok.disabled=false; err.textContent="Could not save: "+e.message; });
   }
   var ok = el("button",{"class":"primary",text:"Save",onclick:save});
+  var when = el("div",{},[el("label",{"for":"srvHow",text:"What does the game show?"}), how, life, time,
+    el("p",{"class":"muted",style:"margin:6px 0 0;font-size:12px",text:mine?"Server lifetime is in the main menu, above RUN.":"Lifetime is a column in State Selection."})]);
   modal([el("h2",{text:mine?"Our server":"Add server"}),
     el("label",{"for":"srvId",text:"State ID"+(mine?" (can be empty)":"")}), id,
     el("p",{"class":"muted",style:"margin:6px 0 0;font-size:12px",text:"Top left on the map, or in State Selection."}),
     el("label",{"for":"srvKind",text:"Type"}), kind,
-    el("label",{"for":"srvHow",text:"What does the game show?"}), how, life, time,
-    el("p",{"class":"muted",style:"margin:6px 0 0;font-size:12px",text:mine?"Server lifetime is in the main menu, above RUN.":"Lifetime is a column in State Selection."}),
-    prev, err, el("div",{"class":"bar"},[ok,el("button",{text:"Cancel",onclick:closeModal})])]);
+    when, prev, err, el("div",{"class":"bar"},[ok,el("button",{text:"Cancel",onclick:closeModal})])]);
   show();
 }
 function useServer(v){
@@ -595,30 +652,37 @@ function useServer(v){
     el("div",{"class":"bar"},[el("button",{"class":"primary",text:"Use as our server",onclick:function(){ var b=S.server; saveServer(v.id,v.kind,Date.parse(v.opened_at),true).then(function(){ changedServer(b); }).catch(function(e){ closeModal(); toast("Could not save: "+e.message); }); }}),el("button",{text:"Cancel",onclick:closeModal})])]);
 }
 function renderWipes(){
-  var root = document.getElementById("wipes"), now = Date.now(), mine = S.servers.filter(function(v){return v.id===S.server;})[0], left = S.wipeAt?Date.parse(S.wipeAt)-now:0; root.textContent = "";
+  var root = document.getElementById("wipes"), now = Date.now(), st = WORLD.status, known = WORLD.by[S.server], mine = known || S.servers.filter(function(v){return v.id===S.server;})[0], left = S.wipeAt?Date.parse(S.wipeAt)-now:0; root.textContent = "";
+  var off = known && S.wipeAt && Math.abs(Date.parse(known.opened_at)+WEEK-Date.parse(S.wipeAt)) > 120000; // we typed in another time than the server list has
   root.appendChild(el("div",{"class":"sec"},[el("div",{"class":"panel"},[el("div",{"class":"srv"},[
-    el("div",{},[el("div",{"class":"muted",text:"Our server"}),el("div",{"class":"big",text:S.server||(S.wipeAt?"No State ID yet":"Not set yet")}),mine&&mine.kind?el("div",{"class":"muted",text:KINDS[mine.kind]}):null]),
+    el("div",{},[el("div",{"class":"muted",text:"Our server"}),el("div",{"class":"big",text:S.server||(S.wipeAt?"No State ID yet":"Not set yet")}),mine?el("div",{"class":"muted",text:[mine.name,KINDS[mine.kind],known?POP[known.pop]&&POP[known.pop]+" population":""].filter(Boolean).join(" · ")}):null]),
     S.wipeAt?el("div",{},[el("div",{"class":"muted",text:left>0?"Wipes in":"Wiped"}),el("div",{"class":"big"+(left<86400000?" wipe soon":""),text:left>0?span(left):span(-left)+" ago"}),el("div",{"class":"muted",text:at(Date.parse(S.wipeAt))})]):null,
     el("div",{"class":"bar"},[el("button",{"class":S.wipeAt&&left>0?"":"primary",text:S.wipeAt?"Change server":"Set our server",onclick:function(){ serverDialog(true, left>0?{id:S.server,kind:mine&&mine.kind,opened_at:new Date(Date.parse(S.wipeAt)-WEEK).toISOString()}:null); }}),
       el("button",{text:"Empty all lists…",onclick:function(){ confirmWipe(S.wipeAt, left>0?S.wipeAt:null); }}),
-      S.canRestore?el("button",{text:"Bring back old lists",onclick:function(){ rpc("restore_wipe",{p_code:S.code}).then(function(){ toast("The old lists are back"); return load(); }).catch(function(e){ toast("Could not undo: "+e.message); }); }}):null])])])]));
+      S.canRestore?el("button",{text:"Bring back old lists",onclick:function(){ rpc("restore_wipe",{p_code:S.code}).then(function(){ toast("The old lists are back"); return load(); }).catch(function(e){ toast("Could not undo: "+e.message); }); }}):null])]),
+    off?el("div",{"class":"bar",style:"margin-top:14px"},[el("span",{"class":"muted",text:"The server list says it wipes "+at(Date.parse(known.opened_at)+WEEK)+"."}),el("button",{"class":"rowbtn",text:"Use that time",onclick:function(){ saveServer(known.id,known.kind,Date.parse(known.opened_at),true).then(function(){ toast("Wipe time corrected"); }).catch(function(e){ toast("Could not save: "+e.message); }); }})]):null])]));
+  if (st && st.maintenance) root.appendChild(el("div",{"class":"sec"},[el("div",{"class":"panel"},[el("strong",{text:"The game servers are down for maintenance"}),st.notice?el("div",{"class":"muted",text:st.notice}):null])]));
 
-  function pick(key,val,label){ return el("button",{"class":FILTER[key]===val?"on":"","aria-pressed":String(FILTER[key]===val),text:label,onclick:function(){ FILTER[key]=val; localStorage.setItem("robrun_"+key,val); renderWipes(); }}); }
+  function pick(key,val,label){ return el("button",{"class":FILTER[key]===val?"on":"","aria-pressed":String(FILTER[key]===val),text:label,onclick:function(){ FILTER[key]=val; WORLD.more=25; localStorage.setItem("robrun_"+key,val); renderWipes(); }}); }
   root.appendChild(el("div",{"class":"sec sechead"},[el("div",{"class":"tabs"},[pick("region","EU","EU"),pick("region","US","US")]),el("div",{"class":"tabs"},[pick("kind","","All types"),pick("kind","V","Veterans"),pick("kind","F","First-Timers")])]));
-  var list = S.servers.filter(function(v){ return v.id.slice(0,2)===FILTER.region && (!FILTER.kind||v.kind===FILTER.kind); }).map(function(v){ return {v:v,o:Date.parse(v.opened_at)}; }).sort(function(a,b){return b.o-a.o;});
-  var live = list.filter(function(x){return x.o+WEEK>now;}), gone = list.filter(function(x){return x.o+WEEK<=now&&x.o+WEEK>now-15*60000;});
-  function name(x){ return el("td",{},[el("strong",{text:x.v.id}),el("div",{"class":"muted",text:(KINDS[x.v.kind]||"Type not set")+(x.v.id===S.server?" · our server":"")})]); }
-  var fresh = el("div",{"class":"panel"},[el("div",{"class":"srv"},[el("h3",{text:"Newest servers"}),el("button",{"class":"rowbtn",text:"Add server",onclick:function(){ serverDialog(false); }})]),
-    live.length?el("table",{},[el("thead",{},[el("tr",{},[el("th",{text:"Server"}),el("th",{text:"Opened"}),el("th",{text:"Wipes in"}),el("th",{"class":"by",text:"Added by"}),el("th",{"aria-label":"Actions"})])]),el("tbody",{},live.map(function(x){ return el("tr",{},[name(x),el("td",{text:span(now-x.o)+" ago"}),el("td",{text:span(x.o+WEEK-now)}),el("td",{"class":"by",text:x.v.by||""}),
-      el("td",{},[x.v.id===S.server?null:el("div",{"class":"bar"},[el("button",{"class":"rowbtn",text:"Use",title:"Use as our server",onclick:function(){ useServer(x.v); }}),el("button",{"class":"rowbtn",text:"Remove",onclick:function(){ rpc("remove_server",{p_code:S.code,p_id:x.v.id}).then(load).then(function(){ toast(x.v.id+" removed","Undo",function(){ saveServer(x.v.id,x.v.kind,x.o,false).catch(function(e){toast("Could not undo: "+e.message);}); }); }).catch(function(e){toast("Could not remove: "+e.message);}); }})])])]); }))])
-      :el("p",{"class":"muted",text:"No servers here yet. Add one you see in State Selection."})]);
+  // The live list, plus servers the crew added that are not in it
+  var list = WORLD.servers.concat(S.servers.filter(function(v){ return !WORLD.by[v.id]; })).filter(function(v){ return v.id.slice(0,2)===FILTER.region && (!FILTER.kind||v.kind===FILTER.kind); }).map(function(v){ return {v:v,o:Date.parse(v.opened_at)}; }).sort(function(a,b){return b.o-a.o;});
+  var live = list.filter(function(x){return x.o+WEEK>now&&x.o<=now+60000&&!x.v.closed;}), gone = list.filter(function(x){return x.o+WEEK<=now&&x.o+WEEK>now-15*60000;});
+  function name(x){ return el("td",{},[el("strong",{text:x.v.id}),now-x.o<15*60000?el("span",{"class":"pill",style:"background:var(--sellbg);margin-left:8px",text:"New"}):null,el("div",{"class":"muted",text:[x.v.name,KINDS[x.v.kind]||"Type not set",x.v.by?"added by "+x.v.by:"",x.v.id===S.server?"our server":""].filter(Boolean).join(" · ")})]); }
+  var fresh = el("div",{"class":"panel"},[el("div",{"class":"srv"},[el("h3",{text:"Newest servers"}),el("button",{"class":"rowbtn",text:"Add server",title:"For a server that is not in the list",onclick:function(){ serverDialog(false); }})]),
+    live.length?el("div",{"class":"scroll"},[el("table",{},[el("thead",{},[el("tr",{},[el("th",{text:"Server"}),el("th",{text:"Opened"}),el("th",{text:"Wipes in"}),el("th",{"class":"by",text:"Population"}),el("th",{"aria-label":"Actions"})])]),el("tbody",{},live.slice(0,WORLD.more).map(function(x){ return el("tr",{},[name(x),el("td",{text:span(now-x.o)+" ago"}),el("td",{text:span(x.o+WEEK-now)}),el("td",{"class":"by",text:POP[x.v.pop]||""}),
+      el("td",{},[x.v.id===S.server?null:el("div",{"class":"bar"},[el("button",{"class":"rowbtn",text:"Use",title:"Use as our server",onclick:function(){ useServer(x.v); }}),x.v.live?null:el("button",{"class":"rowbtn",text:"Remove",onclick:function(){ rpc("remove_server",{p_code:S.code,p_id:x.v.id}).then(load).then(function(){ toast(x.v.id+" removed","Undo",function(){ saveServer(x.v.id,x.v.kind,x.o,false).catch(function(e){toast("Could not undo: "+e.message);}); }); }).catch(function(e){ toast("Could not remove: "+e.message); }); }})])])]); }))])])
+      :el("p",{"class":"muted",text:WORLD.status?"No servers of this kind are open.":"The server list is not here yet. You can add a server you see in State Selection."}),
+    live.length>WORLD.more?el("button",{"class":"rowbtn",style:"margin-top:12px",text:"Show more ("+(live.length-WORLD.more)+" left)",onclick:function(){ WORLD.more+=50; renderWipes(); }}):null]);
   var wiped = el("div",{"class":"panel"},[el("h3",{text:"Wiped in the last 15 minutes"}),
-    gone.length?el("table",{},[el("tbody",{},gone.map(function(x){ return el("tr",{},[name(x),el("td",{text:span(now-x.o-WEEK)+" ago"})]); }))]):el("p",{"class":"muted",text:"None of the servers in the list."}),
+    gone.length?el("table",{},[el("tbody",{},gone.map(function(x){ return el("tr",{},[name(x),el("td",{text:span(now-x.o-WEEK)+" ago"})]); }))]):el("p",{"class":"muted",text:"None right now."}),
     el("p",{"class":"muted",text:"A server closes when it wipes. Look under new servers for one to join."})]);
-  var sched = el("div",{"class":"panel"},[el("h3",{text:"Next daily opening"}),el("table",{},[el("tbody",{},["EU","US"].map(function(r){ var t=nextOpening(r); return el("tr",{},[el("td",{},[el("strong",{text:r})]),el("td",{text:at(t)}),el("td",{text:"in "+span(t-now)})]); }))]),
+  var soon = live.filter(function(x){return x.o+WEEK-now<3600000;}).reverse();
+  var sched = el("div",{"class":"panel"},[el("h3",{text:"Next daily opening"}),el("table",{},[el("tbody",{},["EU","US"].map(function(r){ var t=st&&st.next&&Date.parse(st.next[r])>now?Date.parse(st.next[r]):nextOpening(r); return el("tr",{},[el("td",{},[el("strong",{text:r})]),el("td",{text:at(t)}),el("td",{text:"in "+span(t-now)})]); }))]),
     el("p",{"class":"muted",text:"More servers open during the day when others fill up. New Veterans servers open about once an hour."})]);
-  var ext = el("p",{"class":"muted",style:"margin-top:14px"},["Only servers the crew has added are shown here. ",el("a",{href:"https://robruntracker.com/",target:"_blank",rel:"noopener",text:"See all servers live on robruntracker.com"})]);
-  root.appendChild(ext); root.appendChild(el("div",{"class":"cols"},[fresh,el("div",{style:"display:grid;gap:14px"},[sched,wiped])]));
+  var next = soon.length?el("div",{"class":"panel"},[el("h3",{text:"Wipes within the hour"}),el("table",{},[el("tbody",{},soon.slice(0,8).map(function(x){ return el("tr",{},[name(x),el("td",{text:"in "+span(x.o+WEEK-now)})]); }))])]):null;
+  root.appendChild(el("p",{"class":"muted",style:"margin-top:14px"},[st?live.length+" open servers here. Updated "+new Date(Date.parse(st.fetched)).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+(WORLD.players?" · "+WORLD.players.toLocaleString("en-US")+" people are playing right now":"")+".":"Only servers the crew has added are shown until the live list arrives."]));
+  root.appendChild(el("div",{"class":"cols"},[fresh,el("div",{style:"display:grid;gap:14px"},[sched,wiped,next])]));
 }
 
 
@@ -650,11 +714,15 @@ function renderTools(){
   calc();
   var barter = el("div",{"class":"panel"},[el("h3",{text:"Barter"}),el("div",{"class":"muted",text:"Trades behind the suspicious doors."}),el("table",{},[el("tr",{},[el("th",{text:"You get"}),el("th",{text:"You give"})])].concat(BARTER.map(function(b){return el("tr",{},[el("td",{text:b[0]}),el("td",{text:b[1]})]);})))]);
   var noto = el("div",{"class":"panel"},[el("h3",{text:"What a crate pays"}),el("div",{"class":"muted",text:"Solo in Mixed mode starts at Notoriety 5, a party of two at 2."}),el("table",{},[el("tr",{},["Notoriety","Loot bonus","Purple crate","Legendary crate"].map(function(t){return el("th",{text:t});}))].concat([1,2,3,4,5].map(function(n){ var m=(100+CARGO_BONUS[n-1])/100; return el("tr",{},[el("td",{text:String(n)}),el("td",{text:"+"+LOOT_BONUS[n-1]+"%"}),el("td",{text:money(CRATE.E*m)}),el("td",{text:money(CRATE.L*m)})]); })))]);
+  var guns = WORLD.fixed&&WORLD.fixed.weapons, rate=function(g){ return Math.round(g[3]*g[4]*1000/g[5]); };
+  if (guns) var wp = el("div",{"class":"sec"},[el("h2",{text:"Weapons"}),el("p",{"class":"lead muted",text:"Sorted by damage per second when every shot hits the body, without armor and reloading."}),
+    el("div",{"class":"panel scroll"},[el("table",{},[el("thead",{},[el("tr",{},["Weapon","Damage","Per second","Magazine","Reload","Full damage range"].map(function(t){return el("th",{text:t});}))]),el("tbody",{},guns.slice().sort(function(a,b){return rate(b)-rate(a)||a[0].localeCompare(b[0]);}).map(function(g){ return el("tr",{},[el("td",{},[el("strong",{text:g[0]}),el("div",{"class":"muted",text:g[1]})]),el("td",{text:g[4]>1?g[4]+" × "+g[3]:String(g[3])}),el("td",{text:String(rate(g))}),el("td",{text:String(g[6])}),el("td",{text:g[7]/1000+" s"+(g[7]<1000?" a shell":"")}),el("td",{text:String(g[8])})]); }))])])]);
   root.appendChild(el("div",{"class":"sec cols"},[raid,el("div",{style:"display:grid;gap:14px"},[barter,noto])]));
-  root.appendChild(el("p",{"class":"muted"},["Numbers and item places are from ",el("a",{href:"https://robrun.info/en/",target:"_blank",rel:"noopener",text:"robrun.info"}),", checked 15 December 2026. The game changes often. That site also has a full map and all items."]));
+  if (wp) root.appendChild(wp);
+  root.appendChild(el("p",{"class":"muted"},["Raid, barter and crate numbers, and most item places, are from ",el("a",{href:"https://robrun.info/en/",target:"_blank",rel:"noopener",text:"robrun.info"}),", checked 15 December 2026. The game changes often. That site also has a full map."]));
 }
 var TABS = {mine:"tMine",crew:"tCrew",sell:"tSell", where:"tWhere", wipes:"tWipes",tools:"tTools"};
-function tab(t){ S.tab=t; for (var k in TABS) { document.getElementById(k).classList.toggle("hidden",k!==t); document.getElementById(TABS[k]).classList.toggle("on",k===t); } document.getElementById("drop").classList.toggle("hidden",t==="where"||t==="wipes"||t==="tools"); }
+function tab(t){ S.tab=t; if (t==="wipes") setTimeout(gameTimer,0); for (var k in TABS) { document.getElementById(k).classList.toggle("hidden",k!==t); document.getElementById(TABS[k]).classList.toggle("on",k===t); } document.getElementById("drop").classList.toggle("hidden",t==="where"||t==="wipes"||t==="tools"); }
 
 // ---------- Scanning ----------
 // Everything is recognised in a background worker (scan.js), on this PC.
@@ -922,7 +990,7 @@ function enter(){
     document.getElementById("login").classList.add("hidden");
     document.getElementById("app").classList.remove("hidden");
     document.getElementById("who").textContent = "Signed in as " + name + (MOCK ? " · test mode" : "");
-    render(); checkReady();
+    render(); checkReady(); loadGame().catch(function(){});
   }).catch(function(e){
     showLogin(/wrong code/.test(e.message) ? "Wrong crew code." : "Could not connect: " + e.message);
   }).then(function(){ document.getElementById("enter").disabled = false; });
